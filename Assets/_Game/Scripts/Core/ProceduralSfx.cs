@@ -19,6 +19,10 @@ namespace BreakMyBones
         private AudioClip _summonClip;
         private AudioClip _hitClip;
         private AudioClip _heavyHitClip;
+        private AudioClip _bowShootClip;
+        private AudioClip _spellCastClip;
+        private AudioClip _healChimeClip;
+        private AudioClip _warHornClip;
         private AudioClip _bonePickupClip;
         private AudioClip _soulMilestoneClip;
         private AudioClip _uiClickClip;
@@ -29,6 +33,9 @@ namespace BreakMyBones
 
         private float _lastSummonSfxTime;
         private float _lastHitSfxTime;
+        private float _lastBowSfxTime;
+        private float _lastSpellSfxTime;
+        private float _lastHealSfxTime;
         private float _lastBoneSfxTime;
 
         private void Awake()
@@ -82,6 +89,27 @@ namespace BreakMyBones
             PlayOneShotVaried(heavy ? _heavyHitClip : _hitClip, heavy ? 0.55f : 0.30f, 0.88f, 1.14f);
         }
 
+        public void PlayBowShoot()
+        {
+            if (Time.unscaledTime - _lastBowSfxTime < 0.05f) return;
+            _lastBowSfxTime = Time.unscaledTime;
+            PlayOneShotVaried(_bowShootClip, 0.26f, 0.90f, 1.16f);
+        }
+
+        public void PlaySpellCast()
+        {
+            if (Time.unscaledTime - _lastSpellSfxTime < 0.07f) return;
+            _lastSpellSfxTime = Time.unscaledTime;
+            PlayOneShotVaried(_spellCastClip, 0.34f, 0.88f, 1.14f);
+        }
+
+        public void PlayHealChime()
+        {
+            if (Time.unscaledTime - _lastHealSfxTime < 0.12f) return;
+            _lastHealSfxTime = Time.unscaledTime;
+            PlayOneShotVaried(_healChimeClip, 0.32f, 0.95f, 1.10f);
+        }
+
         public void PlayBonePickup()
         {
             if (Time.unscaledTime - _lastBoneSfxTime < 0.04f) return;
@@ -93,6 +121,13 @@ namespace BreakMyBones
         {
             if (_sfxSource == null || _soulMilestoneClip == null) return;
             _sfxSource.PlayOneShot(_soulMilestoneClip, sfxGain * 0.85f);
+        }
+
+        public void PlayWarHorn()
+        {
+            if (_sfxSource == null || _warHornClip == null || sfxGain <= 0.001f) return;
+            _sfxSource.pitch = Random.Range(0.95f, 1.05f);
+            _sfxSource.PlayOneShot(_warHornClip, sfxGain * 0.62f);
         }
 
         public void PlayUiClick() => PlayOneShotVaried(_uiClickClip, 0.45f, 0.96f, 1.04f);
@@ -113,6 +148,10 @@ namespace BreakMyBones
             _summonClip = CreateSweep(sr, 0.11f, 190f, 420f, 0.35f, true);
             _hitClip = CreateImpact(sr, 0.065f, 160f, 0.55f);
             _heavyHitClip = CreateImpact(sr, 0.12f, 95f, 0.75f);
+            _bowShootClip = CreateSweep(sr, 0.075f, 640f, 240f, 0.28f, true);
+            _spellCastClip = CreateSweep(sr, 0.14f, 520f, 160f, 0.40f, false);
+            _healChimeClip = CreateTriad(sr, new[] { 523.25f, 659.25f, 783.99f }, 0.07f);
+            _warHornClip = CreateTriad(sr, new[] { 146.83f, 220.0f }, 0.22f);
             _bonePickupClip = CreateSweep(sr, 0.085f, 740f, 1220f, 0.08f, false);
             _uiClickClip = CreateImpact(sr, 0.028f, 520f, 0.25f);
             _upgradeClip = CreateTriad(sr, new[] { 440f, 554.37f, 659.25f }, 0.09f);

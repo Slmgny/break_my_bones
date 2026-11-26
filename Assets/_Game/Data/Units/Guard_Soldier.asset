@@ -19,9 +19,10 @@ MonoBehaviour:
   attackDamage: 9
   attacksPerSecond: 1.05
   moveSpeed: 2.5
-  aggroRange: 3.5
+  aggroRange: 9.5
   attackRange: 0.92
-  leashRange: 4.5
+  leashRange: 18
+  alertCallRadius: 11.5
   bodyRadius: 0.475
   maxAttackers: 3
   maxCleaveTargets: 1

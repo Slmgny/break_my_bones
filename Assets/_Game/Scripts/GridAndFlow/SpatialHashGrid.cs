@@ -177,6 +177,43 @@ namespace BreakMyBones
         }
 
         /// <summary>
+        /// Collects up to maxResults living allied UnitAgents within radius for squad alert propagation.
+        /// </summary>
+        public int QueryAlliesInRadius(int selfId, Vector2 center, float radius, TeamId team, UnitAgent[] results, int maxResults)
+        {
+            int minX = Mathf.Clamp(Mathf.FloorToInt((center.x - radius - _origin.x) / _cellSize), 0, _cols - 1);
+            int maxX = Mathf.Clamp(Mathf.FloorToInt((center.x + radius - _origin.x) / _cellSize), 0, _cols - 1);
+            int minY = Mathf.Clamp(Mathf.FloorToInt((center.y - radius - _origin.y) / _cellSize), 0, _rows - 1);
+            int maxY = Mathf.Clamp(Mathf.FloorToInt((center.y + radius - _origin.y) / _cellSize), 0, _rows - 1);
+
+            float radiusSq = radius * radius;
+            int count = 0;
+
+            for (int y = minY; y <= maxY && count < maxResults; y++)
+            {
+                int rowOffset = y * _cols;
+                for (int x = minX; x <= maxX && count < maxResults; x++)
+                {
+                    int eIdx = _cellHeads[rowOffset + x];
+                    while (eIdx != -1 && count < maxResults)
+                    {
+                        ref var e = ref _entries[eIdx];
+                        if (e.Id != selfId && e.Team == team && e.Target is UnitAgent ally && ally.IsAlive)
+                        {
+                            if ((e.Position - center).sqrMagnitude <= radiusSq)
+                            {
+                                results[count++] = ally;
+                            }
+                        }
+                        eIdx = _nextEntry[eIdx];
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
         /// Collects up to maxHits enemy targets inside a melee swing circle/arc at the exact OnAttackHit animation frame.
         /// </summary>
         public int QueryMeleeArc(Vector2 attackerPos, Vector2 facingDir, float reach, float arcCosThreshold, TeamId enemyTeam, ICombatTarget[] results, int maxHits)

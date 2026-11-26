@@ -21,14 +21,35 @@ namespace BreakMyBones
     {
         public static BattleGridManager Instance { get; private set; }
 
-        public const int GridWidth = 36;
-        public const int GridHeight = 26;
+        public const int DefaultGridWidth = 36;
+        public const int DefaultGridHeight = 26;
         public const float CellSize = 1.0f;
         public const int SpawnPerimeterThickness = 3;
+
+        public int GridWidth { get; private set; } = DefaultGridWidth;
+        public int GridHeight { get; private set; } = DefaultGridHeight;
+        public bool HasCastleObstacle { get; private set; }
+        public Rect CastleObstacleBounds { get; private set; }
+        public Vector2 CastleObstacleCenter => CastleObstacleBounds.center;
+        public float CastleAvoidanceRadius
+        {
+            get
+            {
+                float halfDiag = HasCastleObstacle
+                    ? new Vector2(CastleObstacleBounds.width * 0.5f, CastleObstacleBounds.height * 0.5f).magnitude
+                    : 2.5f;
+                float castleBody = CastleController.Instance != null ? CastleController.Instance.BodyRadius : 2.0f;
+                return Mathf.Max(halfDiag, castleBody) + 0.55f;
+            }
+        }
+        private Vector2Int _gridOriginCell = new Vector2Int(-DefaultGridWidth / 2, -DefaultGridHeight / 2);
 
         [Header("Map Authoring Mode")]
         [Tooltip("When true and GroundTilemap has painted tiles, reads your hand-painted Ground, Wall, and SpawnZone tilemaps instead of generating a procedural map.")]
         public bool useScenePaintedTilemaps = true;
+
+        [Tooltip("Flat Arena Mode: if SpawnZoneTilemap is empty, automatically treats the outer 3-tile border of GroundTilemap as the summon ring.")]
+        public bool flatArenaMode = false;
 
         [Header("Tile References")]
         public Tilemap groundTilemap;
@@ -60,7 +81,7 @@ namespace BreakMyBones
 
         public FlowField Flow { get; private set; }
         public SpatialHashGrid SpatialGrid { get; private set; }
-        public Vector2 Origin => new Vector2(-GridWidth * 0.5f * CellSize, -GridHeight * 0.5f * CellSize);
+        public Vector2 Origin => new Vector2(_gridOriginCell.x * CellSize, _gridOriginCell.y * CellSize);
         public Rect WorldBounds => new Rect(Origin.x - 1f, Origin.y - 1f, GridWidth * CellSize + 2f, GridHeight * CellSize + 2f);
         public IReadOnlyList<GuardSpawnPoint> InitialGuardSpawns => _initialGuardSpawns;
         public IReadOnlyList<DestructibleBarricade> Barricades => _barricades;
@@ -73,10 +94,14 @@ namespace BreakMyBones
 
         public enum GuardArchetype
         {
-            Soldier,
+            Archer,
             Knight,
+            Axeman,
             Templar,
-            Priest
+            Priest,
+            Soldier,
+            Wizard,
+            EliteArcher
         }
 
         private void Awake()
@@ -89,12 +114,27 @@ namespace BreakMyBones
         {
             if (_terrain != null) return;
 
+            bool hasAuthoredTiles = useScenePaintedTilemaps && HasAnyPaintedTiles(groundTilemap);
+            if (hasAuthoredTiles)
+            {
+                ComputeAuthoredGridBounds();
+            }
+            else
+            {
+                GridWidth = DefaultGridWidth;
+                GridHeight = DefaultGridHeight;
+                _gridOriginCell = new Vector2Int(-GridWidth / 2, -GridHeight / 2);
+            }
+
             _terrain = new CellTerrain[GridWidth, GridHeight];
             _barricadeBlocked = new bool[GridWidth, GridHeight];
             Flow = new FlowField(GridWidth, GridHeight, CellSize, Origin);
-            SpatialGrid = new SpatialHashGrid(GridWidth, GridHeight, CellSize, Origin, 512);
 
-            bool hasAuthoredTiles = useScenePaintedTilemaps && HasAnyPaintedTiles(groundTilemap);
+            float spatialCell = GridWidth > 60 ? 2.0f : 1.0f;
+            int spCols = Mathf.Max(8, Mathf.CeilToInt((GridWidth * CellSize) / spatialCell));
+            int spRows = Mathf.Max(8, Mathf.CeilToInt((GridHeight * CellSize) / spatialCell));
+            SpatialGrid = new SpatialHashGrid(spCols, spRows, spatialCell, Origin, 1024);
+
             if (hasAuthoredTiles)
             {
                 ReadTerrainFromSceneTilemaps();
@@ -108,11 +148,46 @@ namespace BreakMyBones
             }
 
             RebuildFlowField();
+            SyncCameraBounds();
+        }
 
-            if (TacticalCameraController.Instance != null)
+        public void SyncCameraBounds()
+        {
+            if (TacticalCameraController.Instance == null) return;
+            float heightFit = GridHeight * CellSize * 0.56f;
+            float widthFit = (GridWidth * CellSize / 1.77f) * 0.56f;
+            float fullOrtho = Mathf.Max(22f, Mathf.Max(heightFit, widthFit));
+            TacticalCameraController.Instance.ConfigureBounds(WorldBounds, fullOrtho);
+        }
+
+        private void ComputeAuthoredGridBounds()
+        {
+            int minX = int.MaxValue, maxX = int.MinValue;
+            int minY = int.MaxValue, maxY = int.MinValue;
+
+            foreach (var tm in new[] { groundTilemap, overlayTilemap, wallTilemap, decorTilemap })
             {
-                TacticalCameraController.Instance.ConfigureBounds(WorldBounds, 14.5f);
+                if (tm == null) continue;
+                tm.CompressBounds();
+                var b = tm.cellBounds;
+                if (b.size.x <= 0 || b.size.y <= 0) continue;
+                minX = Mathf.Min(minX, b.xMin);
+                maxX = Mathf.Max(maxX, b.xMax);
+                minY = Mathf.Min(minY, b.yMin);
+                maxY = Mathf.Max(maxY, b.yMax);
             }
+
+            if (minX >= maxX || minY >= maxY)
+            {
+                GridWidth = DefaultGridWidth;
+                GridHeight = DefaultGridHeight;
+                _gridOriginCell = new Vector2Int(-GridWidth / 2, -GridHeight / 2);
+                return;
+            }
+
+            GridWidth = Mathf.Clamp(maxX - minX, 16, 256);
+            GridHeight = Mathf.Clamp(maxY - minY, 16, 256);
+            _gridOriginCell = new Vector2Int(minX, minY);
         }
 
         private static bool HasAnyPaintedTiles(Tilemap tm)
@@ -123,32 +198,50 @@ namespace BreakMyBones
             return b.size.x > 0 && b.size.y > 0;
         }
 
+        private static bool IsWaterTileAt(Tilemap tm, Vector3Int cellPos)
+        {
+            if (tm == null) return false;
+            var tile = tm.GetTile<Tile>(cellPos);
+            if (tile == null || tile.sprite == null) return false;
+            string n = tile.sprite.name;
+            return n.StartsWith("Tile_10_") || n.StartsWith("Tile_11_") || n.StartsWith("Tile_12_") || n.StartsWith("Tile_13_") || n.StartsWith("Tile_14_");
+        }
+
         private void ReadTerrainFromSceneTilemaps()
         {
             _castleGoalCells.Clear();
             _initialGuardSpawns.Clear();
 
-            int halfW = GridWidth / 2;
-            int halfH = GridHeight / 2;
+            bool explicitSpawnPainted = HasAnyPaintedTiles(overlayTilemap);
 
             for (int y = 0; y < GridHeight; y++)
             {
                 for (int x = 0; x < GridWidth; x++)
                 {
-                    var cellPos = new Vector3Int(x - halfW, y - halfH, 0);
-                    bool hasWall = wallTilemap != null && wallTilemap.HasTile(cellPos);
-                    bool hasSpawn = overlayTilemap != null && overlayTilemap.HasTile(cellPos);
+                    var cellPos = new Vector3Int(_gridOriginCell.x + x, _gridOriginCell.y + y, 0);
+                    bool hasWall = (wallTilemap != null && wallTilemap.HasTile(cellPos))
+                                || IsWaterTileAt(decorTilemap, cellPos)
+                                || IsWaterTileAt(groundTilemap, cellPos);
+                    bool hasSpawn = explicitSpawnPainted
+                        ? (overlayTilemap != null && overlayTilemap.HasTile(cellPos))
+                        : (flatArenaMode && (x < SpawnPerimeterThickness || x >= GridWidth - SpawnPerimeterThickness ||
+                                             y < SpawnPerimeterThickness || y >= GridHeight - SpawnPerimeterThickness));
                     bool hasGround = groundTilemap != null && groundTilemap.HasTile(cellPos);
 
                     if (hasWall)
                         _terrain[x, y] = CellTerrain.ImpassableWall;
-                    else if (hasSpawn)
+                    else if (hasSpawn && (explicitSpawnPainted || hasGround))
                         _terrain[x, y] = CellTerrain.OuterSpawnZone;
                     else if (hasGround)
                         _terrain[x, y] = CellTerrain.CourtyardWalkable;
                     else
                         _terrain[x, y] = CellTerrain.ImpassableWall;
                 }
+            }
+
+            if (flatArenaMode && !explicitSpawnPainted)
+            {
+                BuildSpawnPerimeterBorderLine();
             }
 
             // Mark Castle core around MainCastle position and surrounding goal ring
@@ -165,6 +258,7 @@ namespace BreakMyBones
                         _terrain[gx, gy] = CellTerrain.CastleCore;
                 }
             }
+            UpdateCastleObstacleBounds();
 
             for (int dy = -2; dy <= 2; dy++)
             {
@@ -195,36 +289,49 @@ namespace BreakMyBones
         private void SpawnDefaultGuardsForAuthoredMap()
         {
             Vector2 castlePos = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
-            Vector2[] ringOffsets =
+            // Bastion gate squads (8 chokepoints around the central courtyard + outer pickets)
+            Vector2[] soldierSquadCenters =
             {
-                new Vector2(0f, -5.5f), new Vector2(0f, 5.5f), new Vector2(-8.5f, 0f), new Vector2(8.5f, 0f),
-                new Vector2(-4.5f, -3.5f), new Vector2(4.5f, -3.5f), new Vector2(-4.5f, 3.5f), new Vector2(4.5f, 3.5f)
+                new Vector2(-4.5f, -8.0f), new Vector2(4.5f, -8.0f),
+                new Vector2(-4.5f,  8.0f), new Vector2(4.5f,  8.0f),
+                new Vector2(-9.5f, -3.5f), new Vector2(-9.5f, 3.5f),
+                new Vector2( 9.5f, -3.5f), new Vector2( 9.5f, 3.5f),
+                new Vector2(0f, -13.5f),   new Vector2(0f, 13.5f),
+                new Vector2(-15.5f, 0f),   new Vector2(15.5f, 0f)
             };
 
-            foreach (var off in ringOffsets)
+            foreach (var off in soldierSquadCenters)
             {
-                AddGuardSquad(castlePos + off, 3, 1.1f, GuardArchetype.Soldier);
+                AddGuardSquad(castlePos + off, 3, 1.35f, GuardArchetype.Soldier);
             }
 
-            Vector2[] royalOffsets = { new Vector2(-2.2f, -2.4f), new Vector2(2.2f, -2.4f), new Vector2(-3.2f, 0.2f), new Vector2(3.2f, 0.2f) };
-            foreach (var off in royalOffsets)
+            Vector2[] knightSpots =
+            {
+                new Vector2(-4.0f, -4.5f), new Vector2(4.0f, -4.5f),
+                new Vector2(-4.0f,  4.5f), new Vector2(4.0f,  4.5f),
+                new Vector2(-5.5f,  0.0f), new Vector2(5.5f,  0.0f)
+            };
+            foreach (var off in knightSpots)
             {
                 Vector2 p = castlePos + off;
                 if (IsWalkableWorldPos(p))
                     _initialGuardSpawns.Add(new GuardSpawnPoint { Position = p, Archetype = GuardArchetype.Knight });
             }
+
+            Vector2[] templarSpots = { new Vector2(-2.0f, -2.5f), new Vector2(2.0f, -2.5f) };
+            foreach (var off in templarSpots)
+            {
+                Vector2 p = castlePos + off;
+                if (IsWalkableWorldPos(p))
+                    _initialGuardSpawns.Add(new GuardSpawnPoint { Position = p, Archetype = GuardArchetype.Templar });
+            }
         }
 
         private void OnDrawGizmos()
         {
-            // Draw outer 36x26 painting guide frame in Scene View so hand-painting stays aligned with the camera
+            if (useScenePaintedTilemaps && HasAnyPaintedTiles(groundTilemap)) return;
             Gizmos.color = new Color(0.24f, 0.91f, 0.71f, 0.45f);
-            Gizmos.DrawWireCube(Vector3.zero, new Vector3(GridWidth * CellSize, GridHeight * CellSize, 0f));
-
-            Gizmos.color = new Color(0.24f, 0.91f, 0.71f, 0.22f);
-            float innerW = (GridWidth - SpawnPerimeterThickness * 2) * CellSize;
-            float innerH = (GridHeight - SpawnPerimeterThickness * 2) * CellSize;
-            Gizmos.DrawWireCube(Vector3.zero, new Vector3(innerW, innerH, 0f));
+            Gizmos.DrawWireCube(Vector3.zero, new Vector3(DefaultGridWidth * CellSize, DefaultGridHeight * CellSize, 0f));
         }
 
         public void ResetBarricadesAndRebuild()
@@ -245,6 +352,41 @@ namespace BreakMyBones
                 }
             }
             RebuildFlowField();
+        }
+
+        private void UpdateCastleObstacleBounds()
+        {
+            int minX = int.MaxValue, maxX = int.MinValue;
+            int minY = int.MaxValue, maxY = int.MinValue;
+
+            for (int y = 0; y < GridHeight; y++)
+            {
+                for (int x = 0; x < GridWidth; x++)
+                {
+                    if (_terrain[x, y] == CellTerrain.CastleCore)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+
+            if (minX <= maxX && minY <= maxY)
+            {
+                HasCastleObstacle = true;
+                CastleObstacleBounds = new Rect(
+                    Origin.x + minX * CellSize,
+                    Origin.y + minY * CellSize,
+                    (maxX - minX + 1) * CellSize,
+                    (maxY - minY + 1) * CellSize);
+            }
+            else
+            {
+                HasCastleObstacle = false;
+                CastleObstacleBounds = default;
+            }
         }
 
         public bool IsValidSummonPosition(Vector2 worldPos)
@@ -406,6 +548,7 @@ namespace BreakMyBones
                     _terrain[x, y] = CellTerrain.CastleCore;
                 }
             }
+            UpdateCastleObstacleBounds();
 
             // Goal cells = walkable road ring immediately surrounding the Castle so skeletons surround and bash the gates!
             for (int y = cyMid - 2; y <= cyMid + 2; y++)

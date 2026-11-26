@@ -14,11 +14,9 @@ namespace BreakMyBones
         public static SummonController Instance { get; private set; }
 
         [Header("Brush Summon Settings")]
-        public float baseSpawnInterval = 0.09f;
         public float spawnJitterRadius = 0.28f;
 
         private LineRenderer _cursorRing;
-        private float _spawnCooldownTimer;
 
         private void Awake()
         {
@@ -57,19 +55,20 @@ namespace BreakMyBones
             Vector3 world3 = camCtrl.Cam.ScreenToWorldPoint(new Vector3(mp.x, mp.y, 10f));
             Vector2 worldPos = new Vector2(world3.x, world3.y);
 
+            HandleCardHotkeys(worldPos);
+
             bool inZone = grid.IsValidSummonPosition(worldPos);
-            bool hasEnergy = run.CanAffordSummon();
+            bool hasEnergy = run.CanAffordSelectedCard();
+            bool onCooldown = run.IsSummonOnCooldown;
 
-            UpdateCursorRing(worldPos, inZone, hasEnergy);
-
-            if (_spawnCooldownTimer > 0f)
-                _spawnCooldownTimer -= Time.deltaTime;
+            UpdateCursorRing(worldPos, inZone, hasEnergy, onCooldown, run.SummonCooldownRatio);
 
             if (mouse.leftButton.wasPressedThisFrame)
             {
-                TrySummonAt(worldPos, inZone, hasEnergy, immediateFeedbackOnFail: true);
+                if (!onCooldown)
+                    TrySummonAt(worldPos, inZone, hasEnergy, immediateFeedbackOnFail: true);
             }
-            else if (mouse.leftButton.isPressed && _spawnCooldownTimer <= 0f)
+            else if (mouse.leftButton.isPressed && !onCooldown)
             {
                 TrySummonAt(worldPos, inZone, hasEnergy, immediateFeedbackOnFail: false);
             }
@@ -79,6 +78,7 @@ namespace BreakMyBones
         {
             var run = GameRunManager.Instance;
             var grid = BattleGridManager.Instance;
+            if (run == null || run.IsSummonOnCooldown) return;
             if (!inZone)
             {
                 if (immediateFeedbackOnFail)
@@ -102,11 +102,7 @@ namespace BreakMyBones
             if (!grid.IsValidSummonPosition(spawnPos))
                 spawnPos = worldPos;
 
-            if (run.TrySummonSkeletonAt(spawnPos))
-            {
-                float speedBonus = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.SummonRateMultiplier : 1f;
-                _spawnCooldownTimer = baseSpawnInterval / Mathf.Max(0.5f, speedBonus);
-            }
+            run.TrySummonSkeletonAt(spawnPos);
         }
 
         private void BuildCursorRing()
@@ -132,25 +128,63 @@ namespace BreakMyBones
             _cursorRing.enabled = false;
         }
 
-        private void UpdateCursorRing(Vector2 worldPos, bool inZone, bool hasEnergy)
+        private void UpdateCursorRing(Vector2 worldPos, bool inZone, bool hasEnergy, bool onCooldown, float cooldownRatio)
         {
             if (_cursorRing == null) return;
             _cursorRing.enabled = true;
             _cursorRing.transform.position = new Vector3(worldPos.x, worldPos.y, 0f);
 
-            float pulse = 1f + Mathf.Sin(Time.unscaledTime * 7f) * 0.07f;
-            _cursorRing.transform.localScale = Vector3.one * pulse;
+            float scale = (onCooldown && inZone && hasEnergy)
+                ? Mathf.Lerp(0.62f, 1.0f, 1f - cooldownRatio)
+                : 1f + Mathf.Sin(Time.unscaledTime * 7f) * 0.07f;
+            _cursorRing.transform.localScale = Vector3.one * scale;
 
             Color c;
             if (!inZone)
                 c = GamePalette.WithAlpha(GamePalette.BloodCrimson, 0.55f);
             else if (!hasEnergy)
                 c = GamePalette.WithAlpha(GamePalette.TextMuted, 0.50f);
+            else if (onCooldown)
+                c = GamePalette.WithAlpha(GamePalette.AmberGold, 0.50f);
             else
-                c = GamePalette.WithAlpha(GamePalette.NecroCyan, 0.85f);
+            {
+                Color accent = GameRunManager.Instance != null
+                    ? GameRunManager.Instance.GetCardInfo(GameRunManager.Instance.SelectedCardIndex).AccentColor
+                    : GamePalette.NecroCyan;
+                c = GamePalette.WithAlpha(accent, 0.90f);
+            }
 
             _cursorRing.startColor = c;
             _cursorRing.endColor = c;
+        }
+
+        private void HandleCardHotkeys(Vector2 cursorWorldPos)
+        {
+            var kb = Keyboard.current;
+            if (kb == null) return;
+
+            if (kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame)
+                TrySelectCardHotkey(0, cursorWorldPos);
+            else if (kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame)
+                TrySelectCardHotkey(1, cursorWorldPos);
+            else if (kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame)
+                TrySelectCardHotkey(2, cursorWorldPos);
+            else if (kb.digit4Key.wasPressedThisFrame || kb.numpad4Key.wasPressedThisFrame)
+                TrySelectCardHotkey(3, cursorWorldPos);
+            else if (kb.digit5Key.wasPressedThisFrame || kb.numpad5Key.wasPressedThisFrame)
+                TrySelectCardHotkey(4, cursorWorldPos);
+        }
+
+        private void TrySelectCardHotkey(int idx, Vector2 cursorWorldPos)
+        {
+            var run = GameRunManager.Instance;
+            if (run == null) return;
+
+            ProceduralSfx.Instance?.PlayUiClick();
+            if (!run.SelectSkeletonCard(idx))
+            {
+                VfxPoolManager.Instance?.SpawnFloatingText(cursorWorldPos, "Unlock in Skill Tree!", GamePalette.AmberGold, 0.85f);
+            }
         }
     }
 }

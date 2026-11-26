@@ -15,18 +15,23 @@ MonoBehaviour:
   unitId: guard_templar
   displayName: Templar Guardian
   team: 1
-  maxHealth: 155
-  attackDamage: 19
+  maxHealth: 165
+  attackDamage: 20
   attacksPerSecond: 0.92
   moveSpeed: 2.25
-  aggroRange: 4
+  aggroRange: 10.5
   attackRange: 1.12
-  leashRange: 5.4
+  leashRange: 22
+  alertCallRadius: 13
   bodyRadius: 0.5244
   maxAttackers: 5
   maxCleaveTargets: 2
-  boneDropMin: 10
-  boneDropMax: 14
+  isRanged: 0
+  projectileSprite: {fileID: 0}
+  projectileSpeed: 14
+  projectileArcHeight: 0.45
+  boneDropMin: 11
+  boneDropMax: 15
   bonusSoulOrbs: 0
   visualLocalOffset: {x: -0.40625, y: -2.5}
   scaleMultiplier: 1.38

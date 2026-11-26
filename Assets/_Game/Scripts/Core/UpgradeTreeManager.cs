@@ -27,6 +27,7 @@ namespace BreakMyBones
         public int soulOrbs = 0;
         public int currentRound = 1;
         public int victories = 0;
+        public int bestTierReached = 0;
         public List<NodeLevelEntry> nodeLevels = new List<NodeLevelEntry>();
     }
 
@@ -55,6 +56,7 @@ namespace BreakMyBones
         public int SoulOrbs => _save.soulOrbs;
         public int CurrentRound => _save.currentRound;
         public int Victories => _save.victories;
+        public int BestTierReached => _save.bestTierReached;
         public IReadOnlyList<SkillNodeDefinition> Nodes
         {
             get
@@ -68,7 +70,7 @@ namespace BreakMyBones
 
         // Computed Necromancer & Skeleton Stats
         public float MaxEnergy => 80f + GetLevel("necromancy_core") * 25f + GetLevel("soul_well") * 35f;
-        public float SkeletonEnergyCost => Mathf.Max(4f, 10f - GetLevel("bone_efficiency") * 1.0f);
+        public float SkeletonEnergyCost => GetCardEnergyCost(0);
         public float SummonRateMultiplier => 1f + GetLevel("rapid_ritual") * 0.22f;
         public float SkeletonMoveSpeedMult => 1f + GetLevel("rapid_ritual") * 0.08f;
         public float SkeletonDamageMult => 1f + GetLevel("sharpened_blades") * 0.22f;
@@ -77,7 +79,34 @@ namespace BreakMyBones
         public float BoneDropMultiplier => 1f + GetLevel("bone_harvest") * 0.25f;
         public float DamageToBoneBonusMult => 1f + GetLevel("bone_harvest") * 0.20f;
 
-        // Keystone probabilities
+        // Keystone Unlocks & Card Upgrades
+        public bool IsArcherCardUnlocked => GetLevel("skeleton_archer") >= 1;
+        public float ArcherCardBonusDmgMult => GetLevel("skeleton_archer") >= 2 ? 1.25f : 1.0f;
+        public float ArcherCardBonusRange => GetLevel("skeleton_archer") >= 2 ? 1.5f : 0f;
+
+        public bool IsArmoredCardUnlocked => GetLevel("armored_legion") >= 1;
+        public bool IsGreatswordCardUnlocked => GetLevel("greatsword_champion") >= 1;
+        public bool IsNecromancerCardUnlocked => GetLevel("skeleton_necromancer") >= 1;
+        public float ArmoredCardDamageReduction => GetLevel("armored_legion") >= 2 ? 0.40f : 0.25f;
+        public float ArmoredCardBonusHpMult => GetLevel("armored_legion") >= 2 ? 1.25f : 1.0f;
+        public float GreatswordCardBonusDmgMult => GetLevel("greatsword_champion") >= 2 ? 1.35f : 1.0f;
+        public float NecromancerCardBonusDmgMult => GetLevel("skeleton_necromancer") >= 2 ? 1.25f : 1.0f;
+        public int NecromancerBonusMinions => GetLevel("skeleton_necromancer") >= 2 ? 1 : 0;
+
+        public float GetCardEnergyCost(int cardIndex)
+        {
+            int effLv = GetLevel("bone_efficiency");
+            return cardIndex switch
+            {
+                1 => Mathf.Max(6f, 14f - effLv * 1.2f),
+                2 => Mathf.Max(8f, 18f - effLv * 1.5f),
+                3 => Mathf.Max(12f, 26f - effLv * 2.0f),
+                4 => Mathf.Max(18f, 38f - effLv * 2.5f),
+                _ => Mathf.Max(4f, 10f - effLv * 1.0f)
+            };
+        }
+
+        // Legacy probability helpers preserved cleanly
         public float TwinSummonChance => GetLevel("twin_summon") switch { 1 => 0.20f, 2 => 0.35f, 3 => 0.50f, _ => 0f };
         public float GreatswordSkeletonChance => GetLevel("greatsword_champion") switch { 1 => 0.18f, 2 => 0.32f, _ => 0f };
         public float ArmoredSkeletonChance => GetLevel("armored_legion") switch { 1 => 0.20f, 2 => 0.35f, _ => 0f };
@@ -160,10 +189,19 @@ namespace BreakMyBones
             CurrencyOrTreeChanged?.Invoke();
         }
 
+        public bool RecordTierReached(int tierNumber)
+        {
+            if (tierNumber <= _save.bestTierReached) return false;
+            _save.bestTierReached = tierNumber;
+            SaveProgress();
+            CurrencyOrTreeChanged?.Invoke();
+            return true;
+        }
+
         public void ResetAllProgress()
         {
             _levels.Clear();
-            _save = new PlayerSaveData { bones = 0, soulOrbs = 0, currentRound = 1, victories = 0 };
+            _save = new PlayerSaveData { bones = 0, soulOrbs = 0, currentRound = 1, victories = 0, bestTierReached = 0 };
             if (File.Exists(SaveFilePath))
                 File.Delete(SaveFilePath);
             CurrencyOrTreeChanged?.Invoke();
@@ -222,8 +260,8 @@ namespace BreakMyBones
                     ? $"Starting Energy: {80 + lv * 25}"
                     : $"Starting Energy: {80 + lv * 25} -> {80 + (lv + 1) * 25}",
                 "bone_efficiency" => maxed
-                    ? $"Skeleton Cost: {Mathf.Max(4, 10 - lv)} Energy"
-                    : $"Skeleton Cost: {Mathf.Max(4, 10 - lv)} -> {Mathf.Max(4, 10 - (lv + 1))} Energy",
+                    ? $"Skeleton Cost: {Mathf.Max(4, 10 - lv)} Energy (also discounts elite cards)"
+                    : $"Skeleton Cost: {Mathf.Max(4, 10 - lv)} -> {Mathf.Max(4, 10 - (lv + 1))} Energy (also discounts elite cards)",
                 "rapid_ritual" => maxed
                     ? $"Summon Rate +{lv * 22}%, Move Speed +{lv * 8}%"
                     : $"Summon Rate +{lv * 22}% -> +{(lv + 1) * 22}%, Move +{lv * 8}% -> +{(lv + 1) * 8}%",
@@ -234,14 +272,24 @@ namespace BreakMyBones
                 "frenzy_bones" => maxed
                     ? $"Attack Speed: +{lv * 16}%"
                     : $"Attack Speed: +{lv * 16}% -> +{(lv + 1) * 16}%",
-                "greatsword_champion" => $"Greatsword Cleave Chance: {(lv == 0 ? "0% -> 18%" : lv == 1 ? "18% -> 32%" : "32%")}",
+                "skeleton_archer" => lv == 0
+                    ? "Unlock Card [2] Skeleton Archer (Ranged Bone Arrows)"
+                    : (lv == 1 ? "Archer Card: +25% Arrow Damage, +1.5 Attack Range" : "Card [2] Unlocked • +25% Arrow Damage, +1.5 Range (MAX)"),
+                "greatsword_champion" => lv == 0
+                    ? "Unlock Card [4] Greatsword Skeleton (AoE Cleave)"
+                    : (lv == 1 ? "Greatsword Card: +35% Bonus Cleave Damage" : "Card [4] Unlocked • +35% Bonus Damage (MAX)"),
+                "skeleton_necromancer" => lv == 0
+                    ? "Unlock Card [5] Dark Necromancer (Necrotic AoE + Summons Skeletons)"
+                    : (lv == 1 ? "Necromancer Card: +25% Blast Damage, +1 Raised Skeleton per cast" : "Card [5] Unlocked • +25% Blast Damage, 3 Raised Skeletons (MAX)"),
                 "reinforced_marrow" => maxed
                     ? $"Skeleton Max HP: +{lv * 25}%"
                     : $"Skeleton Max HP: +{lv * 25}% -> +{(lv + 1) * 25}%",
                 "bone_harvest" => maxed
                     ? $"Bone Yield: +{lv * 25}%"
                     : $"Bone Yield: +{lv * 25}% -> +{(lv + 1) * 25}%",
-                "armored_legion" => $"Armored Tank Skeleton Chance: {(lv == 0 ? "0% -> 20%" : lv == 1 ? "20% -> 35%" : "35%")}",
+                "armored_legion" => lv == 0
+                    ? "Unlock Card [3] Armored Skeleton (25% Armor)"
+                    : (lv == 1 ? "Armored Card: 25% -> 40% Armor, +25% Bonus HP" : "Card [3] Unlocked • 40% Armor, +25% Bonus HP (MAX)"),
                 "soul_well" => maxed
                     ? $"Bonus Soul Pool: +{lv * 35} Energy"
                     : $"Bonus Soul Pool: +{lv * 35} -> +{(lv + 1) * 35} Energy",
@@ -320,7 +368,7 @@ namespace BreakMyBones
                 costGrowth = 2.0f,
                 maxLevel = 3,
                 isKeystone = true,
-                treeUiPosition = new Vector2(-320f, 195f)
+                treeUiPosition = new Vector2(-405f, 195f)
             });
 
             // CENTER BRANCH — BRUTALITY & ATTACK SPEED
@@ -352,16 +400,30 @@ namespace BreakMyBones
 
             _nodes.Add(new SkillNodeDefinition
             {
+                id = "skeleton_archer",
+                title = "Bone Archers [Seal]",
+                description = "Unlocks Card [2] to directly summon ranged Skeleton Archers firing bone arrows! Level 2 boosts arrow damage and range.",
+                parentId = "frenzy_bones",
+                costCurrency = CurrencyKind.SoulOrb,
+                baseCost = 2,
+                costGrowth = 2.0f,
+                maxLevel = 2,
+                isKeystone = true,
+                treeUiPosition = new Vector2(-135f, 195f)
+            });
+
+            _nodes.Add(new SkillNodeDefinition
+            {
                 id = "greatsword_champion",
                 title = "Greatsword [Seal]",
-                description = "Grants a chance for summoned skeletons to rise as AoE-cleaving Greatsword Champions!",
+                description = "Unlocks Card [4] to directly summon AoE-cleaving Greatsword Champions! Level 2 boosts their cleave damage.",
                 parentId = "frenzy_bones",
                 costCurrency = CurrencyKind.SoulOrb,
                 baseCost = 2,
                 costGrowth = 2.2f,
                 maxLevel = 2,
                 isKeystone = true,
-                treeUiPosition = new Vector2(0f, 195f)
+                treeUiPosition = new Vector2(135f, 195f)
             });
 
             // RIGHT BRANCH — MARROW, HARVEST & UNDYING LEGION
@@ -395,7 +457,7 @@ namespace BreakMyBones
             {
                 id = "armored_legion",
                 title = "Armored Legion [Seal]",
-                description = "Grants a chance to summon high-HP Armored Skeletons with 25% incoming damage reduction!",
+                description = "Unlocks Card [3] to directly summon high-HP Armored Skeletons! Level 2 upgrades their armor and HP.",
                 parentId = "reinforced_marrow",
                 costCurrency = CurrencyKind.SoulOrb,
                 baseCost = 2,
@@ -417,7 +479,21 @@ namespace BreakMyBones
                 costGrowth = 2.0f,
                 maxLevel = 2,
                 isKeystone = true,
-                treeUiPosition = new Vector2(320f, 195f)
+                treeUiPosition = new Vector2(405f, 195f)
+            });
+
+            _nodes.Add(new SkillNodeDefinition
+            {
+                id = "skeleton_necromancer",
+                title = "Necromancer [Seal]",
+                description = "Unlocks Card [5] to summon Dark Necromancers that unleash Necrotic AoE blasts and raise free Skeleton minions on the battlefield!",
+                parentId = "soul_well",
+                costCurrency = CurrencyKind.SoulOrb,
+                baseCost = 4,
+                costGrowth = 2.0f,
+                maxLevel = 2,
+                isKeystone = true,
+                treeUiPosition = new Vector2(-240f, 320f)
             });
         }
     }

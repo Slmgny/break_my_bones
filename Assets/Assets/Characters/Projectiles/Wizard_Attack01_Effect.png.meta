@@ -1,0 +1,436 @@
+fileFormatVersion: 2
+guid: ed33b80bc7ba29c4aba64bf3759f4c4a
+TextureImporter:
+  internalIDToNameTable:
+  - first:
+      213: -4016575392077378626
+    second: Wizard_Attack01_Effect_0
+  - first:
+      213: -657247777874717046
+    second: Wizard_Attack01_Effect_1
+  - first:
+      213: 1577037618671156064
+    second: Wizard_Attack01_Effect_2
+  - first:
+      213: -7348269864974523129
+    second: Wizard_Attack01_Effect_3
+  - first:
+      213: 1232911808431078257
+    second: Wizard_Attack01_Effect_4
+  - first:
+      213: -8698657476666824240
+    second: Wizard_Attack01_Effect_5
+  - first:
+      213: 6271751927457394787
+    second: Wizard_Attack01_Effect_6
+  - first:
+      213: 3438113791752605197
+    second: Wizard_Attack01_Effect_7
+  - first:
+      213: 5543001933660025755
+    second: Wizard_Attack01_Effect_8
+  - first:
+      213: -896286397371562586
+    second: Wizard_Attack01_Effect_9
+  - first:
+      213: -7956818492651235925
+    second: Wizard_Attack01_Effect_10
+  - first:
+      213: 1889171743910399714
+    second: Wizard_Attack01_Effect_11
+  - first:
+      213: 7220175724776587318
+    second: Wizard_Attack01_Effect_12
+  - first:
+      213: 1153037941811749527
+    second: Wizard_Attack01_Effect_13
+  - first:
+      213: 8647755516627018530
+    second: Wizard_Attack01_Effect_14
+  - first:
+      213: -7076404444709759776
+    second: Wizard_Attack01_Effect_15
+  - first:
+      213: 223696499609744392
+    second: Wizard_Attack01_Effect_16
+  - first:
+      213: -7275782812274622827
+    second: Wizard_Attack01_Effect_17
+  - first:
+      213: 3683117691280884615
+    second: Wizard_Attack01_Effect_18
+  - first:
+      213: -2528285434971125352
+    second: Wizard_Attack01_Effect_19
+  - first:
+      213: 4307622221849575300
+    second: Wizard_Attack01_Effect_20
+  externalObjects: {}
+  serializedVersion: 13
+  mipmaps:
+    mipMapMode: 0
+    enableMipMap: 0
+    sRGBTexture: 1
+    linearTexture: 0
+    fadeOut: 0
+    borderMipMap: 0
+    mipMapsPreserveCoverage: 0
+    alphaTestReferenceValue: 0.5
+    mipMapFadeDistanceStart: 1
+    mipMapFadeDistanceEnd: 3
+  bumpmap:
+    convertToNormalMap: 0
+    externalNormalMap: 0
+    heightScale: 0.25
+    normalMapFilter: 0
+    flipGreenChannel: 0
+  isReadable: 0
+  streamingMipmaps: 0
+  streamingMipmapsPriority: 0
+  vTOnly: 0
+  ignoreMipmapLimit: 0
+  grayScaleToAlpha: 0
+  generateCubemap: 6
+  cubemapConvolution: 0
+  seamlessCubemap: 0
+  textureFormat: 1
+  maxTextureSize: 2048
+  textureSettings:
+    serializedVersion: 2
+    filterMode: 0
+    aniso: 1
+    mipBias: 0
+    wrapU: 1
+    wrapV: 1
+    wrapW: 1
+  nPOTScale: 0
+  lightmap: 0
+  compressionQuality: 50
+  spriteMode: 2
+  spriteExtrude: 1
+  spriteMeshType: 1
+  alignment: 0
+  spritePivot: {x: 0.5, y: 0.5}
+  spritePixelsToUnits: 16
+  spriteBorder: {x: 0, y: 0, z: 0, w: 0}
+  spriteGenerateFallbackPhysicsShape: 1
+  alphaUsage: 1
+  alphaIsTransparency: 1
+  spriteTessellationMethod: 0
+  spriteTessellationDetail: -1
+  spriteGeometrySubdivision: -1
+  textureType: 8
+  textureShape: 1
+  singleChannelComponent: 0
+  flipbookRows: 1
+  flipbookColumns: 1
+  maxTextureSizeSet: 0
+  compressionQualitySet: 0
+  textureFormatSet: 0
+  ignorePngGamma: 0
+  applyGammaDecoding: 0
+  swizzle: 50462976
+  cookieLightType: 0
+  platformSettings:
+  - serializedVersion: 4
+    buildTarget: DefaultTexturePlatform
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 0
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: Standalone
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: WebGL
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  spriteSheet:
+    serializedVersion: 2
+    sprites:
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_0
+      rect:
+        serializedVersion: 2
+        x: 0
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 7c2763968fb19bd498e503aef3ea2b80
+      internalID: -4016575392077378626
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_1
+      rect:
+        serializedVersion: 2
+        x: 100
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: acf1ed4bf90b669408922de945cb23cc
+      internalID: -657247777874717046
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_2
+      rect:
+        serializedVersion: 2
+        x: 200
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 4a9a1eac4e1beb04f8d14f6fff78c34e
+      internalID: 1577037618671156064
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_3
+      rect:
+        serializedVersion: 2
+        x: 300
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 5f18d423b18cee5468fd02286f63d7ec
+      internalID: -7348269864974523129
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_4
+      rect:
+        serializedVersion: 2
+        x: 400
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: ab0f0e2453573f545b9fac80996210ac
+      internalID: 1232911808431078257
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_5
+      rect:
+        serializedVersion: 2
+        x: 500
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: da730e39e7eefa14abc2e2acff93500c
+      internalID: -8698657476666824240
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_6
+      rect:
+        serializedVersion: 2
+        x: 600
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 66143fc8c9a5b074d9e7ee17163d1295
+      internalID: 6271751927457394787
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_7
+      rect:
+        serializedVersion: 2
+        x: 700
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 93500593faee4b747a428ecc38a56aa6
+      internalID: 3438113791752605197
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_8
+      rect:
+        serializedVersion: 2
+        x: 800
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: be78e88d017bdfa418cf62158cac66ab
+      internalID: 5543001933660025755
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Wizard_Attack01_Effect_9
+      rect:
+        serializedVersion: 2
+        x: 900
+        y: 0
+        width: 100
+        height: 100
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 42189e7f75d67c04698f6a4e579bec71
+      internalID: -896286397371562586
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    outline: []
+    customData: 
+    physicsShape: []
+    bones: []
+    spriteID: 86fe6648d6e771b48a16ed433606205e
+    internalID: 0
+    vertices: []
+    indices: 
+    edges: []
+    weights: []
+    secondaryTextures: []
+    spriteCustomMetadata:
+      entries: []
+    nameFileIdTable:
+      Wizard_Attack01_Effect_0: -4016575392077378626
+      Wizard_Attack01_Effect_1: -657247777874717046
+      Wizard_Attack01_Effect_10: -7956818492651235925
+      Wizard_Attack01_Effect_11: 1889171743910399714
+      Wizard_Attack01_Effect_12: 7220175724776587318
+      Wizard_Attack01_Effect_13: 1153037941811749527
+      Wizard_Attack01_Effect_14: 8647755516627018530
+      Wizard_Attack01_Effect_15: -7076404444709759776
+      Wizard_Attack01_Effect_16: 223696499609744392
+      Wizard_Attack01_Effect_17: -7275782812274622827
+      Wizard_Attack01_Effect_18: 3683117691280884615
+      Wizard_Attack01_Effect_19: -2528285434971125352
+      Wizard_Attack01_Effect_2: 1577037618671156064
+      Wizard_Attack01_Effect_20: 4307622221849575300
+      Wizard_Attack01_Effect_3: -7348269864974523129
+      Wizard_Attack01_Effect_4: 1232911808431078257
+      Wizard_Attack01_Effect_5: -8698657476666824240
+      Wizard_Attack01_Effect_6: 6271751927457394787
+      Wizard_Attack01_Effect_7: 3438113791752605197
+      Wizard_Attack01_Effect_8: 5543001933660025755
+      Wizard_Attack01_Effect_9: -896286397371562586
+  mipmapLimitGroupName: 
+  pSDRemoveMatte: 0
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

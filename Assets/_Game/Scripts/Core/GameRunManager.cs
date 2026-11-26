@@ -15,10 +15,59 @@ namespace BreakMyBones
         Victory
     }
 
+    public struct SkeletonCardInfo
+    {
+        public int Index;
+        public string DisplayName;
+        public string HotkeyLabel;
+        public UnitArchetypeData Archetype;
+        public Color AccentColor;
+        public float BaseCooldown;
+    }
+
+    /// <summary>
+    /// Data-driven tier weight curve for a defender archetype so new classes (Priest, Mage, etc.)
+    /// can plug directly into the Endless Tier algorithm with unlock, peak, and fade-out tiers.
+    /// </summary>
+    [Serializable]
+    public class DefenderTierCurve
+    {
+        public BattleGridManager.GuardArchetype archetype;
+        public bool isRangedOrSupport;
+        public int unlockTier = 1;
+        public int peakTier = 1;
+        [Tooltip("-1 means this unit never phases out in endless mode.")]
+        public int fadeOutTier = -1;
+        public float peakWeight = 1f;
+
+        public float EvaluateWeight(int tierNumber)
+        {
+            if (tierNumber < unlockTier) return 0f;
+            if (fadeOutTier > 0 && tierNumber >= fadeOutTier) return 0f;
+            if (peakWeight <= 0f) return 0f;
+
+            if (tierNumber <= peakTier)
+            {
+                if (peakTier <= unlockTier) return peakWeight;
+                float t = Mathf.Clamp01((tierNumber - unlockTier) / (float)(peakTier - unlockTier));
+                return Mathf.Lerp(0.35f * peakWeight, peakWeight, t);
+            }
+
+            if (fadeOutTier > peakTier)
+            {
+                float t = Mathf.Clamp01((tierNumber - peakTier) / (float)(fadeOutTier - peakTier));
+                return Mathf.Lerp(peakWeight, 0f, t);
+            }
+
+            return peakWeight;
+        }
+    }
+
     public struct RoundSummary
     {
         public int RoundNumber;
         public bool CastleDestroyed;
+        public int HighestTierReached;
         public int BonesEarned;
         public int SoulOrbsEarned;
         public int DamageBonusBones;
@@ -37,30 +86,83 @@ namespace BreakMyBones
 
         [Header("Unit Archetypes")]
         public UnitArchetypeData baseSkeletonArchetype;
+        public UnitArchetypeData archerSkeletonArchetype;
         public UnitArchetypeData armoredSkeletonArchetype;
         public UnitArchetypeData greatswordSkeletonArchetype;
+        public UnitArchetypeData necromancerSkeletonArchetype;
 
         public UnitArchetypeData soldierGuardArchetype;
+        public UnitArchetypeData archerGuardArchetype;
+        public UnitArchetypeData eliteArcherGuardArchetype;
         public UnitArchetypeData knightGuardArchetype;
+        public UnitArchetypeData axemanGuardArchetype;
         public UnitArchetypeData templarGuardArchetype;
+        public UnitArchetypeData priestGuardArchetype;
+        public UnitArchetypeData wizardGuardArchetype;
 
         public Material hitFlashMaterial;
+
+        [Header("Tiered Flat Arena Progression")]
+        public bool useTieredArenaMode = false;
+        [Range(0f, 1f)] public float tierClearEnergyRefillRatio = 0.25f;
+        public float tierKnockbackRadius = 13.5f;
+        public float tierKnockbackStepPerTier = 7.5f;
+
+        [Header("Endless Tier Director")]
+        public int maxTotalDefenders = 200;
+        public int baseTierDefenderCount = 25;
+        public float tierDefenderGrowthFactor = 1.60f;
+        public float bossTierArmyMultiplier = 1.25f;
+        public float reserveBaseDeployPerSec = 5f;
+        public float reserveDeployPerTier = 1.6f;
+        public float reserveMaxDeployPerSec = 22f;
+        public bool enableWarHornPulses = true;
+        public float warHornBaseInterval = 22f;
+        public float warHornMinInterval = 13f;
+        public List<DefenderTierCurve> endlessRosterCurves = new List<DefenderTierCurve>();
+
+        [Header("Summon Cooldowns (Seconds)")]
+        public float baseSkeletonCooldown = 0.28f;
+        public float archerSkeletonCooldown = 0.65f;
+        public float armoredSkeletonCooldown = 1.25f;
+        public float greatswordSkeletonCooldown = 2.20f;
+        public float necromancerSkeletonCooldown = 3.40f;
 
         public GameRunState State { get; private set; } = GameRunState.Title;
         public float CurrentEnergy { get; private set; }
         public float MaxEnergy { get; private set; }
+        public float SummonCooldownRemaining { get; private set; }
+        public float SummonCooldownDuration { get; private set; }
+        public bool IsSummonOnCooldown => SummonCooldownRemaining > 0.001f;
+        public float SummonCooldownRatio => SummonCooldownDuration > 0.001f ? Mathf.Clamp01(SummonCooldownRemaining / SummonCooldownDuration) : 0f;
         public int ActiveSkeletonCount => _activeSkeletons.Count;
         public int ActiveGuardCount => _activeGuards.Count;
+        public int CastleReservesRemaining => _castleReserveQueue.Count;
+        public int TotalRemainingDefenders => _activeGuards.Count + _castleReserveQueue.Count;
         public RoundSummary LastRoundSummary { get; private set; }
 
         private ObjectPool<UnitAgent> _unitPool;
         private ObjectPool<ResourcePickup> _pickupPool;
+        private ObjectPool<ProjectileAgent> _projectilePool;
+        private ObjectPool<SpellEffectAgent> _spellEffectPool;
         private Transform _unitsRoot;
         private Transform _pickupsRoot;
+        private Transform _projectilesRoot;
+        private Transform _spellEffectsRoot;
 
-        private readonly List<UnitAgent> _activeSkeletons = new List<UnitAgent>(256);
-        private readonly List<UnitAgent> _activeGuards = new List<UnitAgent>(96);
-        private readonly List<ResourcePickup> _activePickups = new List<ResourcePickup>(128);
+        private readonly List<UnitAgent> _activeSkeletons = new List<UnitAgent>(320);
+        private readonly List<UnitAgent> _activeGuards = new List<UnitAgent>(224);
+        private readonly List<ResourcePickup> _activePickups = new List<ResourcePickup>(160);
+        private readonly List<ProjectileAgent> _activeProjectiles = new List<ProjectileAgent>(128);
+        private readonly List<SpellEffectAgent> _activeSpellEffects = new List<SpellEffectAgent>(96);
+        private readonly Queue<BattleGridManager.GuardArchetype> _castleReserveQueue = new Queue<BattleGridManager.GuardArchetype>(512);
+        private readonly List<UnitAgent> _castleAttackersCache = new List<UnitAgent>(64);
+        private float _reserveDeployAccumulator;
+        private int _reserveGateCursor;
+        private float _castleDefenseAlertTimer;
+        private float _castleAlertBroadcastCooldown;
+
+        public bool IsCastleUnderAttack => _castleDefenseAlertTimer > 0f;
 
         // Current round accumulators
         private int _roundBonesCollected;
@@ -68,9 +170,14 @@ namespace BreakMyBones
         private float _roundSkeletonDamageDealt;
         private int _roundGuardsSlain;
         private float _roundEndGraceTimer;
+        private float _warHornTimer;
+
+        public const int SkeletonCardCount = 5;
+        public int SelectedCardIndex { get; private set; } = 0;
 
         public event Action<GameRunState> StateChanged;
         public event Action EnergyChanged;
+        public event Action<int> SelectedCardChanged;
         public event Action<CurrencyKind, int> PickupBanked;
         public event Action<string, Color> MilestoneBannerRequested;
 
@@ -83,20 +190,46 @@ namespace BreakMyBones
             _pickupsRoot = new GameObject("ActivePickups").transform;
             _pickupsRoot.SetParent(transform, false);
 
+            _projectilesRoot = new GameObject("ActiveProjectiles").transform;
+            _projectilesRoot.SetParent(transform, false);
+
+            _spellEffectsRoot = new GameObject("ActiveSpellEffects").transform;
+            _spellEffectsRoot.SetParent(transform, false);
+
             _unitPool = new ObjectPool<UnitAgent>(
                 CreatePooledUnit,
-                u => u.gameObject.SetActive(true),
-                u => u.gameObject.SetActive(false),
+                u => { if (u != null) u.gameObject.SetActive(true); },
+                u => { if (u != null) u.gameObject.SetActive(false); },
                 u => { if (u != null) Destroy(u.gameObject); },
+                false,
+                160,
+                1024);
+
+            EnsureDefaultRosterCurves();
+
+            _pickupPool = new ObjectPool<ResourcePickup>(
+                CreatePooledPickup,
+                p => { if (p != null) p.gameObject.SetActive(true); },
+                p => { if (p != null) p.gameObject.SetActive(false); },
+                p => { if (p != null) Destroy(p.gameObject); },
+                false,
+                64,
+                256);
+
+            _projectilePool = new ObjectPool<ProjectileAgent>(
+                CreatePooledProjectile,
+                pr => { if (pr != null) pr.gameObject.SetActive(true); },
+                pr => { if (pr != null) pr.gameObject.SetActive(false); },
+                pr => { if (pr != null) Destroy(pr.gameObject); },
                 false,
                 128,
                 512);
 
-            _pickupPool = new ObjectPool<ResourcePickup>(
-                CreatePooledPickup,
-                p => p.gameObject.SetActive(true),
-                p => p.gameObject.SetActive(false),
-                p => { if (p != null) Destroy(p.gameObject); },
+            _spellEffectPool = new ObjectPool<SpellEffectAgent>(
+                CreatePooledSpellEffect,
+                fx => { if (fx != null) fx.gameObject.SetActive(true); },
+                fx => { if (fx != null) fx.gameObject.SetActive(false); },
+                fx => { if (fx != null) Destroy(fx.gameObject); },
                 false,
                 64,
                 256);
@@ -107,6 +240,8 @@ namespace BreakMyBones
             if (CastleController.Instance != null)
             {
                 CastleController.Instance.ThresholdBroken += OnCastleThresholdBroken;
+                CastleController.Instance.TierCleared += OnCastleTierCleared;
+                CastleController.Instance.CastleDamaged += OnCastleDamaged;
                 CastleController.Instance.CastleDestroyed += OnCastleDestroyed;
             }
 
@@ -118,6 +253,8 @@ namespace BreakMyBones
         public void EnterTitleState()
         {
             Time.timeScale = 1f;
+            SummonCooldownRemaining = 0f;
+            SummonCooldownDuration = 0f;
             PrepareBattlefield();
             TacticalCameraController.Instance?.SetTitleDrift(true);
             TacticalCameraController.Instance?.SetInputLocked(true);
@@ -137,11 +274,24 @@ namespace BreakMyBones
             _roundSkeletonDamageDealt = 0f;
             _roundGuardsSlain = 0;
             _roundEndGraceTimer = 0f;
+            _warHornTimer = 0f;
+            _reserveDeployAccumulator = 0f;
+            _reserveGateCursor = 0;
+            _castleDefenseAlertTimer = 0f;
+            _castleAlertBroadcastCooldown = 0f;
+            SummonCooldownRemaining = 0f;
+            SummonCooldownDuration = 0f;
+
+            if (useTieredArenaMode && upgrades != null && upgrades.BestTierReached < 1)
+                upgrades.RecordTierReached(1);
 
             TacticalCameraController.Instance?.SetTitleDrift(false);
             TacticalCameraController.Instance?.SetInputLocked(false);
-            TacticalCameraController.Instance?.SetTargetZoom(11.2f);
+            BattleGridManager.Instance?.SyncCameraBounds();
+            float startZoom = TacticalCameraController.Instance != null ? TacticalCameraController.Instance.defaultGameplayOrthoSize : 14f;
+            TacticalCameraController.Instance?.SetTargetZoom(startZoom);
 
+            EnsureValidSelectedCard();
             EnergyChanged?.Invoke();
             SetState(GameRunState.Playing);
         }
@@ -157,6 +307,33 @@ namespace BreakMyBones
                 LowestCastlePercent = 100f
             };
             SetState(GameRunState.SkillTree);
+        }
+
+        public void ResetAllProgressAndReturnToTitle()
+        {
+            Time.timeScale = 1f;
+            UpgradeTreeManager.Instance?.ResetAllProgress();
+            LastRoundSummary = default;
+            _roundBonesCollected = 0;
+            _roundSoulOrbsCollected = 0;
+            _roundSkeletonDamageDealt = 0f;
+            _roundGuardsSlain = 0;
+            _roundEndGraceTimer = 0f;
+            _warHornTimer = 0f;
+            _reserveDeployAccumulator = 0f;
+            _reserveGateCursor = 0;
+            _castleDefenseAlertTimer = 0f;
+            _castleAlertBroadcastCooldown = 0f;
+            SummonCooldownRemaining = 0f;
+            SummonCooldownDuration = 0f;
+
+            MaxEnergy = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.MaxEnergy : 80f;
+            CurrentEnergy = MaxEnergy;
+            SelectedCardIndex = 0;
+            SelectedCardChanged?.Invoke(0);
+            EnergyChanged?.Invoke();
+
+            EnterTitleState();
         }
 
         public void TogglePause()
@@ -182,91 +359,300 @@ namespace BreakMyBones
             ConcludeRound(castleDestroyed: false);
         }
 
+        public SkeletonCardInfo GetCardInfo(int index)
+        {
+            return index switch
+            {
+                1 => new SkeletonCardInfo
+                {
+                    Index = 1,
+                    DisplayName = "Archer",
+                    HotkeyLabel = "2",
+                    Archetype = archerSkeletonArchetype,
+                    AccentColor = new Color(0.55f, 0.92f, 0.48f, 1f),
+                    BaseCooldown = archerSkeletonCooldown
+                },
+                2 => new SkeletonCardInfo
+                {
+                    Index = 2,
+                    DisplayName = "Armored",
+                    HotkeyLabel = "3",
+                    Archetype = armoredSkeletonArchetype,
+                    AccentColor = new Color(0.42f, 0.74f, 0.98f, 1f),
+                    BaseCooldown = armoredSkeletonCooldown
+                },
+                3 => new SkeletonCardInfo
+                {
+                    Index = 3,
+                    DisplayName = "Greatsword",
+                    HotkeyLabel = "4",
+                    Archetype = greatswordSkeletonArchetype,
+                    AccentColor = GamePalette.SoulViolet,
+                    BaseCooldown = greatswordSkeletonCooldown
+                },
+                4 => new SkeletonCardInfo
+                {
+                    Index = 4,
+                    DisplayName = "Necromancer",
+                    HotkeyLabel = "5",
+                    Archetype = necromancerSkeletonArchetype,
+                    AccentColor = new Color(0.40f, 0.96f, 0.56f, 1f),
+                    BaseCooldown = necromancerSkeletonCooldown
+                },
+                _ => new SkeletonCardInfo
+                {
+                    Index = 0,
+                    DisplayName = "Skeleton",
+                    HotkeyLabel = "1",
+                    Archetype = baseSkeletonArchetype,
+                    AccentColor = GamePalette.NecroCyan,
+                    BaseCooldown = baseSkeletonCooldown
+                }
+            };
+        }
+
+        public bool IsCardUnlocked(int index)
+        {
+            var upgrades = UpgradeTreeManager.Instance;
+            return index switch
+            {
+                0 => true,
+                1 => archerSkeletonArchetype != null && upgrades != null && upgrades.IsArcherCardUnlocked,
+                2 => armoredSkeletonArchetype != null && upgrades != null && upgrades.IsArmoredCardUnlocked,
+                3 => greatswordSkeletonArchetype != null && upgrades != null && upgrades.IsGreatswordCardUnlocked,
+                4 => necromancerSkeletonArchetype != null && upgrades != null && upgrades.IsNecromancerCardUnlocked,
+                _ => false
+            };
+        }
+
+        public float GetCardEnergyCost(int index)
+        {
+            var upgrades = UpgradeTreeManager.Instance;
+            if (upgrades != null) return upgrades.GetCardEnergyCost(index);
+            return index switch { 1 => 14f, 2 => 18f, 3 => 26f, 4 => 38f, _ => 10f };
+        }
+
+        public float GetCardEffectiveCooldown(int index)
+        {
+            float baseCd = GetCardInfo(index).BaseCooldown;
+            float rateMult = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.SummonRateMultiplier : 1f;
+            return Mathf.Max(0.08f, baseCd / Mathf.Max(0.5f, rateMult));
+        }
+
+        public bool SelectSkeletonCard(int index)
+        {
+            if (index < 0 || index >= SkeletonCardCount || !IsCardUnlocked(index))
+                return false;
+
+            SelectedCardIndex = index;
+            SelectedCardChanged?.Invoke(SelectedCardIndex);
+            return true;
+        }
+
+        public void EnsureValidSelectedCard()
+        {
+            if (!IsCardUnlocked(SelectedCardIndex))
+            {
+                SelectedCardIndex = 0;
+                SelectedCardChanged?.Invoke(0);
+            }
+        }
+
+        public bool CanAffordSelectedCard()
+        {
+            if (!IsCardUnlocked(SelectedCardIndex)) return false;
+            float cost = GetCardEnergyCost(SelectedCardIndex);
+            return CurrentEnergy + 0.001f >= cost;
+        }
+
+        public bool CanAffordAnyUnlockedCard()
+        {
+            return CurrentEnergy + 0.001f >= GetCardEnergyCost(0);
+        }
+
         public bool CanAffordSummon()
         {
-            float cost = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.SkeletonEnergyCost : 10f;
-            return CurrentEnergy + 0.001f >= cost;
+            return CanAffordSelectedCard();
         }
 
         public bool TrySummonSkeletonAt(Vector2 worldPos)
         {
-            if (State != GameRunState.Playing) return false;
+            if (State != GameRunState.Playing || IsSummonOnCooldown) return false;
+            EnsureValidSelectedCard();
+
             var upgrades = UpgradeTreeManager.Instance;
-            float cost = upgrades != null ? upgrades.SkeletonEnergyCost : 10f;
+            int cardIndex = SelectedCardIndex;
+            float cost = GetCardEnergyCost(cardIndex);
             if (CurrentEnergy + 0.001f < cost) return false;
 
             CurrentEnergy = Mathf.Max(0f, CurrentEnergy - cost);
             EnergyChanged?.Invoke();
 
-            SpawnSingleSkeleton(worldPos, isBonusTwin: false);
+            SpawnSingleSkeleton(worldPos, cardIndex, isBonusTwin: false);
 
             // Keystone: Twin Summon chance!
             if (upgrades != null && upgrades.TwinSummonChance > 0f && UnityEngine.Random.value < upgrades.TwinSummonChance)
             {
                 Vector2 offset = UnityEngine.Random.insideUnitCircle.normalized * 0.42f;
                 Vector2 twinPos = BattleGridManager.Instance.IsValidSummonPosition(worldPos + offset) ? worldPos + offset : worldPos;
-                SpawnSingleSkeleton(twinPos, isBonusTwin: true);
+                SpawnSingleSkeleton(twinPos, cardIndex, isBonusTwin: true);
                 VfxPoolManager.Instance?.SpawnFloatingText(twinPos, "Twin Summon!", GamePalette.NecroCyan, 0.85f);
             }
+
+            float cd = GetCardEffectiveCooldown(cardIndex);
+            SummonCooldownDuration = cd;
+            SummonCooldownRemaining = cd;
 
             ProceduralSfx.Instance?.PlaySummon();
             return true;
         }
 
-        private void SpawnSingleSkeleton(Vector2 worldPos, bool isBonusTwin)
+        private void SpawnSingleSkeleton(Vector2 worldPos, int cardIndex, bool isBonusTwin)
         {
             var upgrades = UpgradeTreeManager.Instance;
-            UnitArchetypeData chosen = baseSkeletonArchetype;
+            var info = GetCardInfo(cardIndex);
+            UnitArchetypeData chosen = info.Archetype != null ? info.Archetype : baseSkeletonArchetype;
             float armor = 0f;
-            bool isElite = false;
-
-            if (upgrades != null)
-            {
-                float roll = UnityEngine.Random.value;
-                if (greatswordSkeletonArchetype != null && roll < upgrades.GreatswordSkeletonChance)
-                {
-                    chosen = greatswordSkeletonArchetype;
-                    isElite = true;
-                }
-                else if (armoredSkeletonArchetype != null && roll < upgrades.GreatswordSkeletonChance + upgrades.ArmoredSkeletonChance)
-                {
-                    chosen = armoredSkeletonArchetype;
-                    armor = 0.25f;
-                    isElite = true;
-                }
-            }
+            bool isElite = cardIndex > 0;
 
             float hpMult = upgrades != null ? upgrades.SkeletonHealthMult : 1f;
             float dmgMult = upgrades != null ? upgrades.SkeletonDamageMult : 1f;
             float atkSpdMult = upgrades != null ? upgrades.SkeletonAttackSpeedMult : 1f;
             float moveMult = upgrades != null ? upgrades.SkeletonMoveSpeedMult : 1f;
+            float bonusRange = 0f;
+            int bonusMinions = 0;
+
+            if (cardIndex == 1 && archerSkeletonArchetype != null)
+            {
+                dmgMult *= upgrades != null ? upgrades.ArcherCardBonusDmgMult : 1f;
+                bonusRange = upgrades != null ? upgrades.ArcherCardBonusRange : 0f;
+            }
+            else if (cardIndex == 2 && armoredSkeletonArchetype != null)
+            {
+                armor = upgrades != null ? upgrades.ArmoredCardDamageReduction : 0.25f;
+                hpMult *= upgrades != null ? upgrades.ArmoredCardBonusHpMult : 1f;
+            }
+            else if (cardIndex == 3 && greatswordSkeletonArchetype != null)
+            {
+                dmgMult *= upgrades != null ? upgrades.GreatswordCardBonusDmgMult : 1f;
+            }
+            else if (cardIndex == 4 && necromancerSkeletonArchetype != null)
+            {
+                dmgMult *= upgrades != null ? upgrades.NecromancerCardBonusDmgMult : 1f;
+                bonusMinions = upgrades != null ? upgrades.NecromancerBonusMinions : 0;
+            }
+
             bool canRebirth = upgrades != null && upgrades.UndyingRebirthChance > 0f && UnityEngine.Random.value < upgrades.UndyingRebirthChance;
 
             var unit = _unitPool.Get();
             unit.Died -= OnUnitDied;
             unit.Died += OnUnitDied;
-            unit.Spawn(chosen, worldPos, hitFlashMaterial, hpMult, dmgMult, atkSpdMult, moveMult, armor, canRebirth, playSummonAnim: true);
+            unit.Spawn(chosen, worldPos, hitFlashMaterial, hpMult, dmgMult, atkSpdMult, moveMult, armor, canRebirth, playSummonAnim: true, bonusAttackRange: bonusRange, bonusMinionsPerCast: bonusMinions);
             _activeSkeletons.Add(unit);
 
             VfxPoolManager.Instance?.PlaySummonBurst(worldPos, isElite || isBonusTwin);
         }
 
-        public void SpawnDefenderGuard(BattleGridManager.GuardArchetype kind, Vector2 worldPos)
+        public bool CanSpawnNecromancerMinion()
         {
+            return State == GameRunState.Playing && baseSkeletonArchetype != null && _activeSkeletons.Count < 420;
+        }
+
+        public void SpawnNecromancerMinions(Vector2 aroundPos, int count)
+        {
+            if (!CanSpawnNecromancerMinion() || count <= 0) return;
+            var grid = BattleGridManager.Instance;
+            int allowed = Mathf.Min(count, 420 - _activeSkeletons.Count);
+            for (int i = 0; i < allowed; i++)
+            {
+                float angle = (i / (float)Mathf.Max(1, allowed)) * Mathf.PI * 2f + UnityEngine.Random.Range(-0.35f, 0.35f);
+                Vector2 offset = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 0.55f;
+                Vector2 spawnPos = (grid != null && grid.IsWalkableWorldPos(aroundPos + offset)) ? aroundPos + offset : aroundPos;
+                SpawnSingleSkeleton(spawnPos, cardIndex: 0, isBonusTwin: true);
+            }
+        }
+
+        public void SpawnSpellEffect(Sprite[] frames, Vector2 worldPos, float fps = 12f, float scale = 1f, Color? tint = null)
+        {
+            if (_spellEffectPool == null || frames == null || frames.Length == 0) return;
+            var fx = _spellEffectPool.Get();
+            fx.Play(frames, worldPos, fps, scale, tint ?? Color.white, OnSpellEffectFinished);
+            _activeSpellEffects.Add(fx);
+        }
+
+        private void OnSpellEffectFinished(SpellEffectAgent fx)
+        {
+            if (!_activeSpellEffects.Remove(fx)) return;
+            _spellEffectPool.Release(fx);
+        }
+
+        public void SpawnProjectile(
+            Sprite sprite,
+            TeamId ownerTeam,
+            Vector2 startPos,
+            Vector2 targetPos,
+            ICombatTarget lockedTarget,
+            float damage,
+            float speed,
+            float arcHeight,
+            Sprite[] flightFrames = null,
+            float aoeRadius = 0f,
+            float slowFactor = 1f,
+            float slowDuration = 0f,
+            Sprite[] impactEffectFrames = null,
+            float impactEffectScale = 1f)
+        {
+            if (_projectilePool == null) return;
+            var proj = _projectilePool.Get();
+            proj.Launch(sprite, ownerTeam, startPos, targetPos, lockedTarget, damage, speed, arcHeight, OnProjectileFinished,
+                flightFrames, aoeRadius, slowFactor, slowDuration, impactEffectFrames, impactEffectScale);
+            _activeProjectiles.Add(proj);
+        }
+
+        private void OnProjectileFinished(ProjectileAgent proj)
+        {
+            if (!_activeProjectiles.Remove(proj)) return;
+            _projectilePool.Release(proj);
+        }
+
+        public void SpawnDefenderGuard(BattleGridManager.GuardArchetype kind, Vector2 worldPos, bool enablePatrol = false, float patrolRadius = 0f)
+        {
+            UnitArchetypeData archerFallback = archerGuardArchetype != null ? archerGuardArchetype : soldierGuardArchetype;
             UnitArchetypeData data = kind switch
             {
-                BattleGridManager.GuardArchetype.Knight => knightGuardArchetype != null ? knightGuardArchetype : soldierGuardArchetype,
-                BattleGridManager.GuardArchetype.Templar => templarGuardArchetype != null ? templarGuardArchetype : soldierGuardArchetype,
-                _ => soldierGuardArchetype
+                BattleGridManager.GuardArchetype.Templar => templarGuardArchetype != null ? templarGuardArchetype : knightGuardArchetype,
+                BattleGridManager.GuardArchetype.Axeman => axemanGuardArchetype != null ? axemanGuardArchetype : knightGuardArchetype,
+                BattleGridManager.GuardArchetype.Knight => knightGuardArchetype != null ? knightGuardArchetype : archerFallback,
+                BattleGridManager.GuardArchetype.EliteArcher => eliteArcherGuardArchetype != null ? eliteArcherGuardArchetype : archerFallback,
+                BattleGridManager.GuardArchetype.Priest => priestGuardArchetype != null ? priestGuardArchetype : archerFallback,
+                BattleGridManager.GuardArchetype.Wizard => wizardGuardArchetype != null ? wizardGuardArchetype : archerFallback,
+                BattleGridManager.GuardArchetype.Archer => archerFallback,
+                _ => archerFallback
             };
             if (data == null) return;
 
             var unit = _unitPool.Get();
             unit.Died -= OnUnitDied;
             unit.Died += OnUnitDied;
-            float armor = kind == BattleGridManager.GuardArchetype.Templar ? 0.20f : (kind == BattleGridManager.GuardArchetype.Knight ? 0.10f : 0f);
+            float armor = kind switch
+            {
+                BattleGridManager.GuardArchetype.Templar => 0.20f,
+                BattleGridManager.GuardArchetype.Axeman => 0.12f,
+                _ => 0f
+            };
             unit.Spawn(data, worldPos, hitFlashMaterial, armorReduction: armor, playSummonAnim: false);
+            if (enablePatrol && patrolRadius > 0.5f)
+            {
+                unit.ConfigurePatrol(worldPos, patrolRadius);
+            }
             _activeGuards.Add(unit);
+
+            if (State == GameRunState.Playing && IsCastleUnderAttack)
+            {
+                bool ranged = data != null && data.isRanged;
+                var priority = FindNearestCastleAttacker(worldPos, 0f, preferOpenSlot: !ranged);
+                unit.ReceiveCastleDefenseAlert(priority);
+            }
         }
 
         public void SpawnCurrencyDrops(Vector2 worldPos, int boneCount, int soulOrbCount)
@@ -310,6 +696,15 @@ namespace BreakMyBones
                 return;
 
             float dt = Time.deltaTime;
+            if (State == GameRunState.Playing)
+            {
+                if (SummonCooldownRemaining > 0f)
+                    SummonCooldownRemaining = Mathf.Max(0f, SummonCooldownRemaining - dt);
+                if (_castleDefenseAlertTimer > 0f)
+                    _castleDefenseAlertTimer = Mathf.Max(0f, _castleDefenseAlertTimer - dt);
+                if (_castleAlertBroadcastCooldown > 0f)
+                    _castleAlertBroadcastCooldown = Mathf.Max(0f, _castleAlertBroadcastCooldown - dt);
+            }
             RebuildSpatialGrid();
 
             // Tick skeletons & guards (iterate backward safely in case death releases mid-tick)
@@ -331,8 +726,28 @@ namespace BreakMyBones
                     _activePickups[i].TickPickup(dt);
             }
 
-            // Check loss / harvest condition during active run: out of summon energy AND zero living skeletons left!
-            if (State == GameRunState.Playing && !CanAffordSummon() && _activeSkeletons.Count == 0 && CastleController.Instance != null && CastleController.Instance.IsAlive)
+            for (int i = _activeProjectiles.Count - 1; i >= 0; i--)
+            {
+                if (i < _activeProjectiles.Count)
+                    _activeProjectiles[i].TickProjectile(dt);
+            }
+
+            for (int i = _activeSpellEffects.Count - 1; i >= 0; i--)
+            {
+                if (i < _activeSpellEffects.Count)
+                    _activeSpellEffects[i].TickEffect(dt);
+            }
+
+            if (State == GameRunState.Playing && useTieredArenaMode && CastleController.Instance != null && CastleController.Instance.IsAlive)
+            {
+                if (_castleReserveQueue.Count > 0)
+                    TickCastleReserves(dt);
+                if (enableWarHornPulses)
+                    TickWarHornReinforcements(dt);
+            }
+
+            // Check loss / harvest condition during active run: cannot afford even the base skeleton AND zero living skeletons left!
+            if (State == GameRunState.Playing && !CanAffordAnyUnlockedCard() && _activeSkeletons.Count == 0 && CastleController.Instance != null && CastleController.Instance.IsAlive)
             {
                 _roundEndGraceTimer += dt;
                 if (_roundEndGraceTimer >= 0.85f)
@@ -375,6 +790,119 @@ namespace BreakMyBones
             }
         }
 
+        public UnitAgent FindNearestCastleAttacker(Vector2 fromPos, float maxRange, bool preferOpenSlot)
+        {
+            float maxRangeSq = maxRange > 0f ? maxRange * maxRange : float.MaxValue;
+            UnitAgent bestSlot = null;
+            float bestSlotSq = float.MaxValue;
+            UnitAgent bestAny = null;
+            float bestAnySq = float.MaxValue;
+
+            for (int i = 0; i < _activeSkeletons.Count; i++)
+            {
+                var sk = _activeSkeletons[i];
+                if (sk == null || !sk.IsAlive || !sk.IsAttackingCastle) continue;
+
+                float dSq = (sk.Position - fromPos).sqrMagnitude;
+                if (dSq > maxRangeSq) continue;
+
+                if (dSq < bestAnySq)
+                {
+                    bestAnySq = dSq;
+                    bestAny = sk;
+                }
+                if (preferOpenSlot && sk.HasFreeAttackerSlot && dSq < bestSlotSq)
+                {
+                    bestSlotSq = dSq;
+                    bestSlot = sk;
+                }
+            }
+
+            return preferOpenSlot && bestSlot != null ? bestSlot : bestAny;
+        }
+
+        private void OnCastleDamaged(Vector2 hitFromWorldPos)
+        {
+            if (State != GameRunState.Playing) return;
+
+            _castleDefenseAlertTimer = 6.5f;
+            if (_castleAlertBroadcastCooldown > 0f) return;
+
+            _castleAlertBroadcastCooldown = 0.35f;
+            AlertAllGuardsForCastleDefense(hitFromWorldPos);
+        }
+
+        private void AlertAllGuardsForCastleDefense(Vector2 hitFromWorldPos)
+        {
+            _castleAttackersCache.Clear();
+            for (int i = 0; i < _activeSkeletons.Count; i++)
+            {
+                var sk = _activeSkeletons[i];
+                if (sk != null && sk.IsAlive && sk.IsAttackingCastle)
+                    _castleAttackersCache.Add(sk);
+            }
+
+            // Fallback if the triggering arrow's skeleton already fell
+            if (_castleAttackersCache.Count == 0)
+            {
+                UnitAgent fallback = null;
+                float bestSq = float.MaxValue;
+                for (int i = 0; i < _activeSkeletons.Count; i++)
+                {
+                    var sk = _activeSkeletons[i];
+                    if (sk == null || !sk.IsAlive) continue;
+                    float dSq = (sk.Position - hitFromWorldPos).sqrMagnitude;
+                    if (dSq < bestSq)
+                    {
+                        bestSq = dSq;
+                        fallback = sk;
+                    }
+                }
+                if (fallback != null)
+                    _castleAttackersCache.Add(fallback);
+            }
+
+            for (int i = 0; i < _activeGuards.Count; i++)
+            {
+                var guard = _activeGuards[i];
+                if (guard == null || !guard.IsAlive) continue;
+
+                bool preferSlot = guard.Archetype == null || !guard.Archetype.isRanged;
+                UnitAgent chosen = PickBestCastleAttackerForGuard(guard.Position, preferSlot);
+                guard.ReceiveCastleDefenseAlert(chosen);
+            }
+        }
+
+        private UnitAgent PickBestCastleAttackerForGuard(Vector2 guardPos, bool preferOpenSlot)
+        {
+            if (_castleAttackersCache.Count == 0) return null;
+
+            UnitAgent bestSlot = null;
+            float bestSlotSq = float.MaxValue;
+            UnitAgent bestAny = null;
+            float bestAnySq = float.MaxValue;
+
+            for (int i = 0; i < _castleAttackersCache.Count; i++)
+            {
+                var sk = _castleAttackersCache[i];
+                if (sk == null || !sk.IsAlive) continue;
+
+                float dSq = (sk.Position - guardPos).sqrMagnitude;
+                if (dSq < bestAnySq)
+                {
+                    bestAnySq = dSq;
+                    bestAny = sk;
+                }
+                if (preferOpenSlot && sk.HasFreeAttackerSlot && dSq < bestSlotSq)
+                {
+                    bestSlotSq = dSq;
+                    bestSlot = sk;
+                }
+            }
+
+            return preferOpenSlot && bestSlot != null ? bestSlot : bestAny;
+        }
+
         private void OnCastleThresholdBroken(int percentLabel, int soulOrbs)
         {
             if (State != GameRunState.Playing) return;
@@ -383,24 +911,521 @@ namespace BreakMyBones
                 $"CASTLE {percentLabel}% BREACHED! +{soulOrbs} SOUL ORBS • ROYAL GUARDS DEPLOYED!",
                 GamePalette.SoulViolet);
 
-            // Spawn Royal Reinforcement wave from the 4 castle sides!
-            Vector2[] gates =
-            {
-                new Vector2(0f, -2.5f),
-                new Vector2(0f, 2.5f),
-                new Vector2(-2.8f, 0f),
-                new Vector2(2.8f, 0f)
-            };
-
+            // Spawn Royal Reinforcement wave from the 4 castle sides matched to current Endless Tier composition;
+            // any overflow beyond maxTotalDefenders enters the Castle Reserve Queue so wave strength is never lost.
+            int curTierIdx = CastleController.Instance != null ? CastleController.Instance.CurrentTierIndex : 0;
+            int curTierNum = CastleController.Instance != null ? CastleController.Instance.CurrentTierNumber : 1;
             int waveStrength = percentLabel == 75 ? 1 : (percentLabel == 50 ? 2 : 3);
-            for (int g = 0; g < gates.Length; g++)
+            int desiredWave = Mathf.Min(24, 4 + waveStrength * 2 + curTierIdx);
+            int room = Mathf.Max(0, maxTotalDefenders - _activeGuards.Count);
+            int immediate = Mathf.Min(room, desiredWave);
+            int overflow = desiredWave - immediate;
+
+            if (immediate > 0)
             {
-                Vector2 basePos = gates[g];
-                SpawnDefenderGuard(BattleGridManager.GuardArchetype.Soldier, basePos + UnityEngine.Random.insideUnitCircle * 0.45f);
-                if (waveStrength >= 2)
-                    SpawnDefenderGuard(BattleGridManager.GuardArchetype.Knight, basePos + UnityEngine.Random.insideUnitCircle * 0.55f);
-                if (waveStrength >= 3 && g % 2 == 0)
-                    SpawnDefenderGuard(BattleGridManager.GuardArchetype.Templar, basePos + UnityEngine.Random.insideUnitCircle * 0.45f);
+                var comp = ComputeCompositionForTier(curTierNum, immediate);
+                SpawnGateReinforcementBatch(comp, sparksColor: GamePalette.SoulViolet);
+            }
+            if (overflow > 0)
+            {
+                var reserveComp = ComputeCompositionForTier(curTierNum, overflow);
+                EnqueueReserveComposition(reserveComp);
+            }
+        }
+
+        private void TickWarHornReinforcements(float dt)
+        {
+            var castle = CastleController.Instance;
+            int curTierIdx = castle.CurrentTierIndex;
+            float interval = Mathf.Max(warHornMinInterval, warHornBaseInterval - curTierIdx * 1.1f);
+            _warHornTimer += dt;
+            if (_warHornTimer < interval) return;
+
+            _warHornTimer = 0f;
+            int desiredPulse = 4 + Mathf.Min(16, curTierIdx * 2 + (castle.IsBossTier ? 4 : 0));
+            int room = Mathf.Max(0, maxTotalDefenders - _activeGuards.Count);
+            int immediate = Mathf.Min(room, desiredPulse);
+            int overflow = desiredPulse - immediate;
+
+            if (immediate > 0)
+            {
+                var comp = ComputeCompositionForTier(castle.CurrentTierNumber, immediate);
+                SpawnGateReinforcementBatch(comp, sparksColor: GamePalette.AmberGold);
+            }
+            if (overflow > 0)
+            {
+                var reserveComp = ComputeCompositionForTier(castle.CurrentTierNumber, overflow);
+                EnqueueReserveComposition(reserveComp);
+            }
+
+            ProceduralSfx.Instance?.PlayWarHorn();
+            VfxPoolManager.Instance?.SpawnFloatingText(
+                castle.Position + Vector2.up * 2.35f,
+                $"WAR HORN! +{desiredPulse} GUARDS!",
+                GamePalette.AmberGold,
+                1.15f);
+        }
+
+        private void TickCastleReserves(float dt)
+        {
+            if (_activeGuards.Count >= maxTotalDefenders)
+            {
+                _reserveDeployAccumulator = 0f;
+                return;
+            }
+
+            int curTierIdx = CastleController.Instance != null ? CastleController.Instance.CurrentTierIndex : 0;
+            float deployRate = Mathf.Min(reserveMaxDeployPerSec, reserveBaseDeployPerSec + curTierIdx * reserveDeployPerTier);
+            _reserveDeployAccumulator += dt * deployRate;
+
+            int room = Mathf.Max(0, maxTotalDefenders - _activeGuards.Count);
+            int toSpawn = Mathf.Min(Mathf.FloorToInt(_reserveDeployAccumulator), room, _castleReserveQueue.Count);
+            if (toSpawn <= 0) return;
+
+            _reserveDeployAccumulator -= toSpawn;
+            GetCastleGatePositions(out Vector2 g0, out Vector2 g1, out Vector2 g2, out Vector2 g3);
+
+            for (int i = 0; i < toSpawn; i++)
+            {
+                var kind = _castleReserveQueue.Dequeue();
+                Vector2 gateCenter = (_reserveGateCursor % 4) switch
+                {
+                    0 => g0,
+                    1 => g1,
+                    2 => g2,
+                    _ => g3
+                };
+                Vector2 pos = gateCenter + UnityEngine.Random.insideUnitCircle * 0.65f;
+                SpawnDefenderGuard(kind, pos, enablePatrol: true, patrolRadius: 5.5f);
+
+                if (_reserveGateCursor % 3 == 0)
+                    VfxPoolManager.Instance?.PlayImpactSparks(pos, GamePalette.AmberGold, 4);
+                _reserveGateCursor++;
+            }
+        }
+
+        private void EnqueueReserveComposition(Dictionary<BattleGridManager.GuardArchetype, int> comp)
+        {
+            if (comp == null || comp.Count == 0) return;
+            var interleaved = BuildInterleavedGuardOrder(comp);
+            for (int i = 0; i < interleaved.Count; i++)
+            {
+                _castleReserveQueue.Enqueue(interleaved[i]);
+            }
+        }
+
+        private List<BattleGridManager.GuardArchetype> BuildInterleavedGuardOrder(Dictionary<BattleGridManager.GuardArchetype, int> comp)
+        {
+            var supportQueue = new List<BattleGridManager.GuardArchetype>();
+            var meleeQueue = new List<BattleGridManager.GuardArchetype>();
+
+            EnsureDefaultRosterCurves();
+            foreach (var curve in endlessRosterCurves)
+            {
+                if (!comp.TryGetValue(curve.archetype, out int cnt) || cnt <= 0) continue;
+                var targetList = curve.isRangedOrSupport ? supportQueue : meleeQueue;
+                for (int i = 0; i < cnt; i++) targetList.Add(curve.archetype);
+            }
+
+            int total = supportQueue.Count + meleeQueue.Count;
+            var queue = new List<BattleGridManager.GuardArchetype>(total);
+            int mIdx = 0, sIdx = 0;
+            while (mIdx < meleeQueue.Count || sIdx < supportQueue.Count)
+            {
+                if (mIdx < meleeQueue.Count) queue.Add(meleeQueue[mIdx++]);
+                if (mIdx < meleeQueue.Count) queue.Add(meleeQueue[mIdx++]);
+                if (sIdx < supportQueue.Count) queue.Add(supportQueue[sIdx++]);
+            }
+            return queue;
+        }
+
+        private static void GetCastleGatePositions(out Vector2 g0, out Vector2 g1, out Vector2 g2, out Vector2 g3)
+        {
+            Vector2 castlePos = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
+            float gateOffset = (CastleController.Instance != null ? CastleController.Instance.BodyRadius : 2.2f) + 0.9f;
+            g0 = castlePos + new Vector2(0f, -gateOffset);
+            g1 = castlePos + new Vector2(0f, gateOffset);
+            g2 = castlePos + new Vector2(-gateOffset * 1.1f, 0f);
+            g3 = castlePos + new Vector2(gateOffset * 1.1f, 0f);
+        }
+
+        private void SpawnGateReinforcementBatch(Dictionary<BattleGridManager.GuardArchetype, int> comp, Color sparksColor)
+        {
+            GetCastleGatePositions(out Vector2 g0, out Vector2 g1, out Vector2 g2, out Vector2 g3);
+
+            int gIdx = 0;
+            foreach (var kv in comp)
+            {
+                for (int i = 0; i < kv.Value; i++)
+                {
+                    Vector2 gateCenter = (gIdx % 4) switch
+                    {
+                        0 => g0,
+                        1 => g1,
+                        2 => g2,
+                        _ => g3
+                    };
+                    Vector2 basePos = gateCenter + UnityEngine.Random.insideUnitCircle * 0.65f;
+                    gIdx++;
+                    SpawnDefenderGuard(kv.Key, basePos, enablePatrol: true, patrolRadius: 4.5f);
+                    VfxPoolManager.Instance?.PlayImpactSparks(basePos, sparksColor, 4);
+                }
+            }
+        }
+
+        private void OnCastleTierCleared(int clearedTierNumber, int nextTierIndex, int soulOrbsRewarded)
+        {
+            if (State != GameRunState.Playing) return;
+
+            var castle = CastleController.Instance;
+            Vector2 castlePos = castle != null ? castle.Position : Vector2.zero;
+
+            // 1. Clear leftover old-tier guards, reserves & projectiles so the next tier spawns its own fresh garrison
+            _castleReserveQueue.Clear();
+            _reserveDeployAccumulator = 0f;
+            _reserveGateCursor = 0;
+            _castleDefenseAlertTimer = 0f;
+            _castleAlertBroadcastCooldown = 0f;
+            for (int i = _activeGuards.Count - 1; i >= 0; i--)
+            {
+                var g = _activeGuards[i];
+                g.Died -= OnUnitDied;
+                _unitPool.Release(g);
+            }
+            _activeGuards.Clear();
+
+            for (int i = _activeProjectiles.Count - 1; i >= 0; i--)
+            {
+                _projectilePool.Release(_activeProjectiles[i]);
+            }
+            _activeProjectiles.Clear();
+
+            for (int i = _activeSpellEffects.Count - 1; i >= 0; i--)
+            {
+                _spellEffectPool.Release(_activeSpellEffects[i]);
+            }
+            _activeSpellEffects.Clear();
+
+            // 2. Blast surviving skeletons radially — escalating per tier but capped inside arena bounds
+            int tierStep = Mathf.Max(0, clearedTierNumber - 1);
+            float rawPush = Mathf.Max(10.0f, tierKnockbackRadius) + tierStep * Mathf.Max(2.0f, tierKnockbackStepPerTier);
+            var grid = BattleGridManager.Instance;
+            float arenaHalfMin = grid != null ? Mathf.Min(grid.GridWidth, grid.GridHeight) * BattleGridManager.CellSize * 0.5f : 24f;
+            float pushDist = Mathf.Min(rawPush, Mathf.Max(28f, arenaHalfMin * 0.90f));
+            float minExtraPush = 5.0f + Mathf.Min(15.0f, tierStep * 2.5f);
+            float kbDuration = Mathf.Clamp(0.48f + tierStep * 0.08f, 0.45f, 0.85f);
+            float trauma = Mathf.Clamp(0.48f + tierStep * 0.10f, 0.45f, 0.90f);
+
+            VfxPoolManager.Instance?.PlayShockwaveRing(castlePos, pushDist * 0.92f, GamePalette.SoulViolet, kbDuration);
+            VfxPoolManager.Instance?.PlayShockwaveRing(castlePos, pushDist * 0.60f, GamePalette.AmberGold, kbDuration * 0.78f);
+            TacticalCameraController.Instance?.AddTrauma(trauma);
+
+            for (int i = 0; i < _activeSkeletons.Count; i++)
+            {
+                if (_activeSkeletons[i] != null && _activeSkeletons[i].IsAlive)
+                    _activeSkeletons[i].ApplyRadialKnockback(castlePos, pushDist, kbDuration, minExtraPush);
+            }
+
+            // 3. Refill a small burst of Energy so the player can reinforce their surviving horde
+            if (tierClearEnergyRefillRatio > 0f)
+            {
+                float refill = MaxEnergy * tierClearEnergyRefillRatio;
+                CurrentEnergy = Mathf.Min(MaxEnergy, CurrentEnergy + refill);
+                EnergyChanged?.Invoke();
+            }
+
+            // 4. Advance Castle to Next Tier, record Best Tier, & Spawn Scaled Defenders!
+            _warHornTimer = 0f;
+            castle?.ApplyTier(nextTierIndex, playPop: true);
+            SpawnTierGarrison(nextTierIndex, castlePos);
+
+            int nextTierNum = nextTierIndex + 1;
+            bool newBest = UpgradeTreeManager.Instance != null && UpgradeTreeManager.Instance.RecordTierReached(nextTierNum);
+
+            string nextTitle = castle != null ? castle.DisplayTitle : $"TIER {nextTierNum}";
+            string bestTag = newBest ? " • NEW BEST!" : "";
+            int refillPct = Mathf.RoundToInt(tierClearEnergyRefillRatio * 100f);
+            MilestoneBannerRequested?.Invoke(
+                $"TIER {clearedTierNumber} RAZED! +{soulOrbsRewarded} SOULS • +{refillPct}% ENERGY • {nextTitle}{bestTag}",
+                (castle != null && castle.IsBossTier) ? GamePalette.SoulViolet : GamePalette.AmberGold);
+        }
+
+        public void EnsureDefaultRosterCurves()
+        {
+            if (endlessRosterCurves != null && endlessRosterCurves.Count > 0) return;
+
+            // Full 7-class Human roster (all classes remain active with distinct roles — none fade out):
+            // Melee frontline: Knight (T1+), Axeman (T2+), Templar (T3+)
+            // Ranged/Support backline: Castle Archer (T1+), Priest Healer (T3+), Wizard AoE Mage (T4+), Royal Marksman EliteArcher (T5+)
+            endlessRosterCurves = new List<DefenderTierCurve>
+            {
+                new DefenderTierCurve { archetype = BattleGridManager.GuardArchetype.Archer,      isRangedOrSupport = true,  unlockTier = 1, peakTier = 2, fadeOutTier = -1, peakWeight = 0.55f },
+                new DefenderTierCurve { archetype = BattleGridManager.GuardArchetype.Knight,      isRangedOrSupport = false, unlockTier = 1, peakTier = 1, fadeOutTier = -1, peakWeight = 0.55f },
+                new DefenderTierCurve { archetype = BattleGridManager.GuardArchetype.Axeman,      isRangedOrSupport = false, unlockTier = 2, peakTier = 4, fadeOutTier = -1, peakWeight = 0.80f },
+                new DefenderTierCurve { archetype = BattleGridManager.GuardArchetype.Templar,     isRangedOrSupport = false, unlockTier = 3, peakTier = 7, fadeOutTier = -1, peakWeight = 1.00f },
+                new DefenderTierCurve { archetype = BattleGridManager.GuardArchetype.Priest,      isRangedOrSupport = true,  unlockTier = 3, peakTier = 7, fadeOutTier = -1, peakWeight = 0.70f },
+                new DefenderTierCurve { archetype = BattleGridManager.GuardArchetype.Wizard,      isRangedOrSupport = true,  unlockTier = 4, peakTier = 8, fadeOutTier = -1, peakWeight = 0.75f },
+                new DefenderTierCurve { archetype = BattleGridManager.GuardArchetype.EliteArcher, isRangedOrSupport = true,  unlockTier = 5, peakTier = 9, fadeOutTier = -1, peakWeight = 1.00f }
+            };
+        }
+
+        public Dictionary<BattleGridManager.GuardArchetype, int> ComputeCompositionForTier(int tierNumber, int totalCount)
+        {
+            EnsureDefaultRosterCurves();
+            var result = new Dictionary<BattleGridManager.GuardArchetype, int>();
+            if (totalCount <= 0) return result;
+
+            var supportList = new List<(BattleGridManager.GuardArchetype kind, float w)>();
+            var meleeList = new List<(BattleGridManager.GuardArchetype kind, float w)>();
+            float supportWeightSum = 0f;
+            float meleeWeightSum = 0f;
+
+            for (int i = 0; i < endlessRosterCurves.Count; i++)
+            {
+                var curve = endlessRosterCurves[i];
+                float w = curve.EvaluateWeight(tierNumber);
+                if (w <= 0.0001f) continue;
+
+                if (curve.isRangedOrSupport)
+                {
+                    supportList.Add((curve.archetype, w));
+                    supportWeightSum += w;
+                }
+                else
+                {
+                    meleeList.Add((curve.archetype, w));
+                    meleeWeightSum += w;
+                }
+            }
+
+            int supportCount = 0;
+            int meleeCount = 0;
+            if (supportWeightSum > 0f && meleeWeightSum > 0f)
+            {
+                // ~34% ranged/support backline once Priest/Wizard/EliteArcher unlock, ~66% melee frontline
+                float supportRatio = tierNumber >= 4 ? 0.34f : 0.30f;
+                supportCount = Mathf.Clamp(Mathf.RoundToInt(totalCount * supportRatio), 1, totalCount);
+                meleeCount = totalCount - supportCount;
+            }
+            else if (supportWeightSum > 0f)
+            {
+                supportCount = totalCount;
+            }
+            else
+            {
+                meleeCount = totalCount;
+            }
+
+            DistributeByWeights(supportList, supportWeightSum, supportCount, result);
+            DistributeByWeights(meleeList, meleeWeightSum, meleeCount, result);
+            return result;
+        }
+
+        private static void DistributeByWeights(
+            List<(BattleGridManager.GuardArchetype kind, float w)> pool,
+            float weightSum,
+            int count,
+            Dictionary<BattleGridManager.GuardArchetype, int> output)
+        {
+            if (pool.Count == 0 || weightSum <= 0f || count <= 0) return;
+
+            int assigned = 0;
+            int bestIdx = 0;
+            float bestW = -1f;
+
+            for (int i = 0; i < pool.Count; i++)
+            {
+                if (pool[i].w > bestW) { bestW = pool[i].w; bestIdx = i; }
+                int c = Mathf.FloorToInt(count * (pool[i].w / weightSum));
+                if (c > 0)
+                {
+                    output[pool[i].kind] = output.TryGetValue(pool[i].kind, out int existing) ? existing + c : c;
+                    assigned += c;
+                }
+            }
+
+            int remainder = count - assigned;
+            if (remainder > 0)
+            {
+                var topKind = pool[bestIdx].kind;
+                output[topKind] = output.TryGetValue(topKind, out int existing) ? existing + remainder : remainder;
+            }
+        }
+
+        public int ComputeTotalArmyForTier(int tierIndex)
+        {
+            tierIndex = Mathf.Max(0, tierIndex);
+            bool isBoss = (tierIndex + 1) % 5 == 0;
+            double raw = Math.Max(1, baseTierDefenderCount)
+                * Math.Pow(Math.Max(1.05, tierDefenderGrowthFactor), tierIndex)
+                * (isBoss ? Math.Max(1.0, bossTierArmyMultiplier) : 1.0);
+            return Mathf.Clamp((int)Math.Round(raw), 1, 99999);
+        }
+
+        private void SpawnTierGarrison(int tierIndex, Vector2 center)
+        {
+            var grid = BattleGridManager.Instance;
+            if (grid == null) return;
+
+            _castleReserveQueue.Clear();
+            _reserveDeployAccumulator = 0f;
+            _reserveGateCursor = 0;
+
+            int tierNumber = tierIndex + 1;
+            bool isUpgradeWave = tierIndex > 0;
+            bool isBoss = tierNumber % 5 == 0;
+
+            // Exponential Defender Army Budget: active battlefield capped at maxTotalDefenders for smooth FPS,
+            // with all excess defenders held in _castleReserveQueue and streamed continuously through the gates.
+            int totalArmy = ComputeTotalArmyForTier(tierIndex);
+            int activeBudget = Mathf.Min(maxTotalDefenders, totalArmy);
+            int reserveCount = Mathf.Max(0, totalArmy - activeBudget);
+
+            int centerCount = tierIndex == 0
+                ? Mathf.Min(14, activeBudget)
+                : Mathf.RoundToInt(activeBudget * (isBoss ? 0.56f : 0.50f));
+            int patrolCount = Mathf.Max(0, activeBudget - centerCount);
+
+            var centerComp = ComputeCompositionForTier(tierNumber, centerCount);
+            var patrolComp = ComputeCompositionForTier(tierNumber, patrolCount);
+            if (reserveCount > 0)
+            {
+                var reserveComp = ComputeCompositionForTier(tierNumber, reserveCount);
+                EnqueueReserveComposition(reserveComp);
+            }
+
+            int cArchers  = centerComp.TryGetValue(BattleGridManager.GuardArchetype.Archer, out int ca) ? ca : 0;
+            int cTemplars = centerComp.TryGetValue(BattleGridManager.GuardArchetype.Templar, out int ct) ? ct : 0;
+            int cAxemen   = centerComp.TryGetValue(BattleGridManager.GuardArchetype.Axeman, out int cx) ? cx : 0;
+            int cKnights  = centerComp.TryGetValue(BattleGridManager.GuardArchetype.Knight, out int ck) ? ck : 0;
+
+            float innerR = (CastleController.Instance != null ? CastleController.Instance.BodyRadius : 2.2f) + 1.3f;
+            float tierRingBonus = Mathf.Min(10.5f, tierIndex * 1.35f);
+            float maxR = Mathf.Min(innerR + 7.2f + tierRingBonus, Mathf.Min(grid.GridWidth, grid.GridHeight) * 0.36f);
+
+            // Archers stand in the protected inner ring behind the melee vanguard
+            SpawnGuardRing(BattleGridManager.GuardArchetype.Archer, cArchers, center, innerR, innerR + 2.2f, patrolRadius: 2.0f, playSpawnSparks: isUpgradeWave);
+            SpawnGuardRing(BattleGridManager.GuardArchetype.Templar, cTemplars, center, innerR + 1.4f, Mathf.Lerp(innerR + 2.2f, maxR, 0.58f), patrolRadius: 2.4f, playSpawnSparks: isUpgradeWave);
+            SpawnGuardRing(BattleGridManager.GuardArchetype.Axeman, cAxemen, center, innerR + 1.8f, Mathf.Lerp(innerR + 2.6f, maxR, 0.80f), patrolRadius: 2.8f, playSpawnSparks: isUpgradeWave);
+            SpawnGuardRing(BattleGridManager.GuardArchetype.Knight, cKnights, center, innerR + 2.2f, maxR, patrolRadius: 3.2f, playSpawnSparks: isUpgradeWave);
+
+            // Any future support/melee types added to endlessRosterCurves spawn automatically as well!
+            foreach (var kv in centerComp)
+            {
+                if (kv.Key != BattleGridManager.GuardArchetype.Archer &&
+                    kv.Key != BattleGridManager.GuardArchetype.Templar &&
+                    kv.Key != BattleGridManager.GuardArchetype.Axeman &&
+                    kv.Key != BattleGridManager.GuardArchetype.Knight)
+                {
+                    SpawnGuardRing(kv.Key, kv.Value, center, innerR + 1.2f, maxR, patrolRadius: 2.5f, playSpawnSparks: isUpgradeWave);
+                }
+            }
+
+            SpawnMapPatrolSquads(center, maxR + 4.5f, patrolComp, playSpawnSparks: isUpgradeWave);
+        }
+
+        private void SpawnGuardRing(BattleGridManager.GuardArchetype kind, int count, Vector2 center, float minR, float maxR, float patrolRadius = 0f, bool playSpawnSparks = false)
+        {
+            var grid = BattleGridManager.Instance;
+            if (count <= 0 || grid == null) return;
+
+            int subRings = count > 28 ? 5 : (count > 16 ? 4 : (count > 8 ? 3 : 2));
+            for (int i = 0; i < count; i++)
+            {
+                float angle = (i / (float)count) * Mathf.PI * 2f + UnityEngine.Random.Range(-0.12f, 0.12f);
+                float ringT = subRings > 1 ? (i % subRings) / (float)(subRings - 1) : 0.5f;
+                float r = Mathf.Lerp(minR, maxR, Mathf.Clamp01(ringT * 0.85f + UnityEngine.Random.Range(0f, 0.18f)));
+                Vector2 candidate = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * r;
+
+                Vector2 spawnPos = grid.IsWalkableWorldPos(candidate)
+                    ? candidate
+                    : center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * minR;
+
+                if (grid.IsWalkableWorldPos(spawnPos))
+                {
+                    SpawnDefenderGuard(kind, spawnPos, enablePatrol: patrolRadius > 0.5f, patrolRadius: patrolRadius);
+                    if (playSpawnSparks && (i % 3 == 0))
+                        VfxPoolManager.Instance?.PlayImpactSparks(spawnPos, GamePalette.AmberGold, 4);
+                }
+            }
+        }
+
+        private void SpawnMapPatrolSquads(Vector2 center, float minDistFromCastle, Dictionary<BattleGridManager.GuardArchetype, int> comp, bool playSpawnSparks = false)
+        {
+            var grid = BattleGridManager.Instance;
+            if (grid == null || comp == null || comp.Count == 0) return;
+
+            var queue = BuildInterleavedGuardOrder(comp);
+            int total = queue.Count;
+            if (total <= 0) return;
+
+            Rect bounds = grid.WorldBounds;
+            float edgeMargin = BattleGridManager.SpawnPerimeterThickness + 5.0f;
+            float minX = bounds.xMin + edgeMargin;
+            float maxX = bounds.xMax - edgeMargin;
+            float minY = bounds.yMin + edgeMargin;
+            float maxY = bounds.yMax - edgeMargin;
+            if (minX >= maxX || minY >= maxY) return;
+
+            // Larger squads on higher tiers (3 -> 4 guards per squad) for dramatic reinforcements
+            int squadSize = total >= 40 ? 4 : 3;
+            int squadCount = Mathf.Max(1, Mathf.CeilToInt(total / (float)squadSize));
+            float patrolRadius = Mathf.Clamp(Mathf.Min(maxX - minX, maxY - minY) * 0.16f, 6.5f, 11.5f);
+
+            int cursor = 0;
+            for (int s = 0; s < squadCount && cursor < queue.Count; s++)
+            {
+                // Distribute squads around the arena in concentric elliptical rings with slight organic jitter
+                float baseAngle = (s / (float)squadCount) * Mathf.PI * 2f + UnityEngine.Random.Range(-0.22f, 0.22f);
+                float ringFactor = (s % 2 == 0) ? UnityEngine.Random.Range(0.42f, 0.65f) : UnityEngine.Random.Range(0.68f, 0.90f);
+
+                float halfW = (maxX - minX) * 0.5f;
+                float halfH = (maxY - minY) * 0.5f;
+                Vector2 anchor = bounds.center + new Vector2(
+                    Mathf.Cos(baseAngle) * halfW * ringFactor,
+                    Mathf.Sin(baseAngle) * halfH * ringFactor);
+
+                // Push outside castle core defense ring if too close
+                Vector2 fromCastle = anchor - center;
+                if (fromCastle.magnitude < minDistFromCastle)
+                {
+                    Vector2 pushDir = fromCastle.sqrMagnitude > 0.01f ? fromCastle.normalized : new Vector2(Mathf.Cos(baseAngle), Mathf.Sin(baseAngle));
+                    anchor = center + pushDir * minDistFromCastle;
+                }
+
+                anchor.x = Mathf.Clamp(anchor.x, minX, maxX);
+                anchor.y = Mathf.Clamp(anchor.y, minY, maxY);
+
+                // Validate anchor is walkable and outside spawn zone
+                if (!grid.IsWalkableWorldPos(anchor) || grid.IsValidSummonPosition(anchor))
+                {
+                    bool found = false;
+                    for (int attempt = 0; attempt < 12; attempt++)
+                    {
+                        Vector2 test = new Vector2(UnityEngine.Random.Range(minX, maxX), UnityEngine.Random.Range(minY, maxY));
+                        if (Vector2.Distance(test, center) >= minDistFromCastle && grid.IsWalkableWorldPos(test) && !grid.IsValidSummonPosition(test))
+                        {
+                            anchor = test;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) continue;
+                }
+
+                int members = Mathf.Min(squadSize, queue.Count - cursor);
+                for (int m = 0; m < members; m++)
+                {
+                    var kind = queue[cursor++];
+                    float mAngle = (m / (float)members) * Mathf.PI * 2f;
+                    Vector2 pos = anchor + new Vector2(Mathf.Cos(mAngle), Mathf.Sin(mAngle)) * 1.25f;
+                    if (!grid.IsWalkableWorldPos(pos)) pos = anchor;
+
+                    SpawnDefenderGuard(kind, pos, enablePatrol: true, patrolRadius: patrolRadius);
+                }
+
+                if (playSpawnSparks)
+                    VfxPoolManager.Instance?.PlayImpactSparks(anchor, GamePalette.BloodCrimson, 5);
             }
         }
 
@@ -429,10 +1454,15 @@ namespace BreakMyBones
 
             float castlePct = CastleController.Instance != null ? CastleController.Instance.HealthRatio * 100f : 0f;
 
+            int reachedTier = CastleController.Instance != null ? CastleController.Instance.CurrentTierNumber : 1;
+            if (useTieredArenaMode)
+                UpgradeTreeManager.Instance?.RecordTierReached(reachedTier);
+
             LastRoundSummary = new RoundSummary
             {
                 RoundNumber = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.CurrentRound : 1,
                 CastleDestroyed = castleDestroyed,
+                HighestTierReached = reachedTier,
                 BonesEarned = _roundBonesCollected,
                 SoulOrbsEarned = _roundSoulOrbsCollected,
                 DamageBonusBones = damageBonusBones,
@@ -457,7 +1487,12 @@ namespace BreakMyBones
             BattleGridManager.Instance?.ResetBarricadesAndRebuild();
             CastleController.Instance?.ResetCastle();
 
-            if (BattleGridManager.Instance != null)
+            if (useTieredArenaMode)
+            {
+                Vector2 castlePos = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
+                SpawnTierGarrison(0, castlePos);
+            }
+            else if (BattleGridManager.Instance != null)
             {
                 var spawns = BattleGridManager.Instance.InitialGuardSpawns;
                 for (int i = 0; i < spawns.Count; i++)
@@ -469,6 +1504,13 @@ namespace BreakMyBones
 
         private void ClearAllActiveEntities()
         {
+            _castleReserveQueue.Clear();
+            _reserveDeployAccumulator = 0f;
+            _reserveGateCursor = 0;
+            _castleDefenseAlertTimer = 0f;
+            _castleAlertBroadcastCooldown = 0f;
+            _castleAttackersCache.Clear();
+
             for (int i = _activeSkeletons.Count - 1; i >= 0; i--)
             {
                 var u = _activeSkeletons[i];
@@ -490,6 +1532,18 @@ namespace BreakMyBones
                 _pickupPool.Release(_activePickups[i]);
             }
             _activePickups.Clear();
+
+            for (int i = _activeProjectiles.Count - 1; i >= 0; i--)
+            {
+                _projectilePool.Release(_activeProjectiles[i]);
+            }
+            _activeProjectiles.Clear();
+
+            for (int i = _activeSpellEffects.Count - 1; i >= 0; i--)
+            {
+                _spellEffectPool.Release(_activeSpellEffects[i]);
+            }
+            _activeSpellEffects.Clear();
         }
 
         private void OnUnitDied(UnitAgent unit)
@@ -543,6 +1597,20 @@ namespace BreakMyBones
             var go = new GameObject("PooledPickup");
             go.transform.SetParent(_pickupsRoot, false);
             return go.AddComponent<ResourcePickup>();
+        }
+
+        private ProjectileAgent CreatePooledProjectile()
+        {
+            var go = new GameObject("PooledProjectile");
+            go.transform.SetParent(_projectilesRoot, false);
+            return go.AddComponent<ProjectileAgent>();
+        }
+
+        private SpellEffectAgent CreatePooledSpellEffect()
+        {
+            var go = new GameObject("PooledSpellEffect");
+            go.transform.SetParent(_spellEffectsRoot, false);
+            return go.AddComponent<SpellEffectAgent>();
         }
 
         private void SetState(GameRunState next)

@@ -34,9 +34,38 @@ namespace BreakMyBones
         public float aggroRange = 3.2f;
         public float attackRange = 0.92f;
         public float leashRange = 4.5f;
+        public float alertCallRadius = 11.5f;
         public float bodyRadius = 0.36f;
         public int maxAttackers = 3;
         public int maxCleaveTargets = 1;
+
+        [Header("Ranged Combat & Magic Spells")]
+        public bool isRanged = false;
+        public Sprite projectileSprite;
+        public float projectileSpeed = 14f;
+        public float projectileArcHeight = 0.45f;
+        public bool usesGroundTargetedSpell = false;
+        public float spellAoeRadius = 0f;
+        public float spellSlowFactor = 1f;
+        public float spellSlowDuration = 0f;
+        public Sprite[] projectileFlightFrames;
+        public Sprite[] primaryImpactEffectFrames;
+        public Sprite[] secondaryImpactEffectFrames;
+        public float spellEffectScale = 1.0f;
+
+        [Header("Healer Support (Priest)")]
+        public bool isHealer = false;
+        public float healAmount = 26f;
+        public float healRadius = 1.8f;
+        public SpriteClipData healClip;
+        public Sprite[] healEffectFrames;
+
+        [Header("Battlefield Summoner (Necromancer)")]
+        public bool canSummonMinions = false;
+        public float minionSummonCooldown = 6.5f;
+        public int minionsPerCast = 2;
+        public SpriteClipData fieldSummonClip;
+        public Sprite[] fieldSummonEffectFrames;
 
         [Header("Rewards (Defenders)")]
         public int boneDropMin = 2;

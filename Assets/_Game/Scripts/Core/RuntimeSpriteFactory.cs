@@ -13,6 +13,7 @@ namespace BreakMyBones
         private static Sprite _boneSprite;
         private static Sprite _soulOrbSprite;
         private static Sprite _circleParticle;
+        private static Sprite _alertExclamation;
 
         public static Sprite WhitePixelSprite
         {
@@ -145,6 +146,41 @@ namespace BreakMyBones
                     _circleParticle = Sprite.Create(tex, new Rect(0, 0, 3, 3), new Vector2(0.5f, 0.5f), 16f);
                 }
                 return _circleParticle;
+            }
+        }
+
+        public static Sprite AlertExclamationSprite
+        {
+            get
+            {
+                if (_alertExclamation == null)
+                {
+                    // Crisp 7x14 pixel-art red exclamation mark with black outline & bright highlight
+                    string[] rows =
+                    {
+                        ".OOOOO.",
+                        "OXXHXXO",
+                        "OXXHXXO",
+                        "OXXHXXO",
+                        "OXXHXXO",
+                        "OXXXXXO",
+                        ".OXXXO.",
+                        ".OXXXO.",
+                        "..OOO..",
+                        ".......",
+                        ".OOOOO.",
+                        "OXXHXXO",
+                        "OXXXXXO",
+                        ".OOOOO."
+                    };
+                    _alertExclamation = BuildFromAscii(
+                        rows,
+                        outline: new Color(0.06f, 0.04f, 0.06f, 1f),
+                        fill: new Color(0.98f, 0.16f, 0.22f, 1f),
+                        highlight: new Color(1.0f, 0.62f, 0.58f, 1f),
+                        ppu: 14f);
+                }
+                return _alertExclamation;
             }
         }
 

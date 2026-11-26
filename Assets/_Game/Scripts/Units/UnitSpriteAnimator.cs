@@ -28,6 +28,9 @@ namespace BreakMyBones
         private float _bobPhase;
 
         private static readonly int FlashAmountId = Shader.PropertyToID("_FlashAmount");
+        private static readonly int StripBakedShadowId = Shader.PropertyToID("_StripBakedShadow");
+
+        public static bool HideBakedCharacterShadows = true;
 
         public bool IsClipFinished => _clipFinished;
         public SpriteRenderer Renderer => _spriteRenderer;
@@ -36,17 +39,6 @@ namespace BreakMyBones
         {
             if (_visualPivot == null)
             {
-                // Drop shadow at exact feet (0, 0)
-                var shadowGo = new GameObject("Shadow");
-                shadowGo.transform.SetParent(transform, false);
-                shadowGo.transform.localPosition = new Vector3(0f, 0.02f, 0f);
-                shadowGo.transform.localScale = new Vector3(0.85f * scaleMult, 0.75f * scaleMult, 1f);
-                var shadowSr = shadowGo.AddComponent<SpriteRenderer>();
-                shadowSr.sprite = RuntimeSpriteFactory.ShadowSprite;
-                shadowSr.color = GamePalette.ShadowTint;
-                shadowSr.sortingLayerName = "Shadows";
-                shadowSr.sortingOrder = 0;
-
                 _visualPivot = new GameObject("VisualPivot").transform;
                 _visualPivot.SetParent(transform, false);
 
@@ -187,6 +179,7 @@ namespace BreakMyBones
             if (_spriteRenderer == null || _mpb == null) return;
             _spriteRenderer.GetPropertyBlock(_mpb);
             _mpb.SetFloat(FlashAmountId, amount);
+            _mpb.SetFloat(StripBakedShadowId, HideBakedCharacterShadows ? 1f : 0f);
             _spriteRenderer.SetPropertyBlock(_mpb);
         }
     }

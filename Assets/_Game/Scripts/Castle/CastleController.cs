@@ -5,8 +5,21 @@ using UnityEngine.Rendering;
 
 namespace BreakMyBones
 {
+    [Serializable]
+    public struct CastleTierSpec
+    {
+        public int tierNumber;
+        public string tierName;
+        public float maxHealth;
+        public float visualScale;
+        public Color tintColor;
+        public int clearSoulOrbs;
+        public int clearBonusBones;
+    }
+
     /// <summary>
     /// Central enemy stronghold (Main Castle).
+    /// Supports both single-castle mode (MainGame) and 5-tier seamless escalation mode (ArenaSiege).
     /// Fires threshold milestones at 75%, 50%, 25%, and 0% HP — showering Soul Orbs and spawning Royal Reinforcement Guards!
     /// </summary>
     public class CastleController : MonoBehaviour, ICombatTarget
@@ -16,7 +29,37 @@ namespace BreakMyBones
         [Header("Castle Settings")]
         public float maxHealth = 1200f;
         public float bodyRadius = 2.05f;
-        public int maxAttackers = 32;
+        public int maxAttackers = 36;
+
+        [Header("Tiered Arena Progression (Endless)")]
+        public bool tieredProgressionEnabled = false;
+        public bool endlessTierMode = true;
+        public float endlessHpGrowthFactor = 1.75f;
+        public float bossTierHpMultiplier = 1.30f;
+        public CastleTierSpec[] tiers = new[]
+        {
+            new CastleTierSpec { tierNumber = 1, tierName = "TIER 1 — OUTPOST",           maxHealth = 450f,  visualScale = 1.25f, tintColor = new Color(0.95f, 0.92f, 0.86f, 1f), clearSoulOrbs = 2,  clearBonusBones = 12 },
+            new CastleTierSpec { tierNumber = 2, tierName = "TIER 2 — BARRACKS",          maxHealth = 950f,  visualScale = 1.38f, tintColor = new Color(0.84f, 0.92f, 1.00f, 1f), clearSoulOrbs = 3,  clearBonusBones = 24 },
+            new CastleTierSpec { tierNumber = 3, tierName = "TIER 3 — BASTION",           maxHealth = 1750f, visualScale = 1.52f, tintColor = new Color(1.00f, 0.90f, 0.72f, 1f), clearSoulOrbs = 4,  clearBonusBones = 38 },
+            new CastleTierSpec { tierNumber = 4, tierName = "TIER 4 — CITADEL",           maxHealth = 2950f, visualScale = 1.66f, tintColor = new Color(1.00f, 0.80f, 0.78f, 1f), clearSoulOrbs = 5,  clearBonusBones = 54 },
+            new CastleTierSpec { tierNumber = 5, tierName = "TIER 5 — GRAND KEEP [BOSS]", maxHealth = 6700f, visualScale = 1.84f, tintColor = new Color(0.92f, 0.76f, 1.00f, 1f), clearSoulOrbs = 12, clearBonusBones = 90 }
+        };
+
+        private static readonly string[] EndlessRankNames =
+        {
+            "OUTPOST", "BARRACKS", "BASTION", "CITADEL", "GRAND KEEP",
+            "ROYAL FORTRESS", "IRON STRONGHOLD", "SOVEREIGN CITADEL", "IMPERIAL KEEP", "ETERNAL BASTION"
+        };
+
+        private static readonly Color[] EndlessTierTints =
+        {
+            new Color(0.95f, 0.92f, 0.86f, 1f),
+            new Color(0.84f, 0.92f, 1.00f, 1f),
+            new Color(1.00f, 0.90f, 0.72f, 1f),
+            new Color(1.00f, 0.78f, 0.76f, 1f)
+        };
+
+        private CastleTierSpec _activeSpec;
 
         public Sprite castleBodySprite;
         public Sprite castleFlagSprite;
@@ -34,11 +77,20 @@ namespace BreakMyBones
         private Vector3 _baseVisualScale = Vector3.one * 1.45f;
         private Transform _visualRoot;
 
+        public int CurrentTierIndex { get; private set; }
+        public int CurrentTierNumber => tieredProgressionEnabled ? CurrentTierIndex + 1 : 1;
+        public bool IsBossTier => tieredProgressionEnabled && (CurrentTierNumber % 5 == 0);
+        public int MaxTierCount => tieredProgressionEnabled && !endlessTierMode && tiers != null && tiers.Length > 0 ? tiers.Length : int.MaxValue;
+        public string DisplayTitle => tieredProgressionEnabled && !string.IsNullOrEmpty(_activeSpec.tierName)
+            ? _activeSpec.tierName : "MAIN CASTLE";
+
         public float CurrentHealth => _currentHealth;
         public float HealthRatio => Mathf.Clamp01(_currentHealth / Mathf.Max(1f, maxHealth));
 
         public event Action<float, float> HealthChanged;
+        public event Action<Vector2> CastleDamaged;
         public event Action<int, int> ThresholdBroken; // (thresholdPercent, soulOrbsRewarded)
+        public event Action<int, int, int> TierCleared; // (clearedTierNumber, nextTierIndex, soulOrbsRewarded)
         public event Action CastleDestroyed;
 
         public TeamId Team => TeamId.Defender;
@@ -59,19 +111,106 @@ namespace BreakMyBones
 
         public void ResetCastle()
         {
+            if (tieredProgressionEnabled && tiers != null && tiers.Length > 0)
+            {
+                ApplyTier(0, playPop: false);
+            }
+            else
+            {
+                CurrentTierIndex = 0;
+                _currentHealth = maxHealth;
+                _attackers.Clear();
+                for (int i = 0; i < _thresholdTriggered.Length; i++)
+                    _thresholdTriggered[i] = false;
+
+                _flashTimer = 0f;
+                _shakeTimer = 0f;
+                if (_visualRoot != null)
+                {
+                    _visualRoot.localScale = _baseVisualScale;
+                    _visualRoot.gameObject.SetActive(true);
+                }
+                if (_bodyRenderer != null) _bodyRenderer.color = Color.white;
+                SetFlash(0f);
+                HealthChanged?.Invoke(_currentHealth, maxHealth);
+            }
+        }
+
+        public CastleTierSpec BuildSpecForTier(int tierIndex)
+        {
+            tierIndex = Mathf.Max(0, tierIndex);
+            int tierNum = tierIndex + 1;
+            bool isBoss = tierNum % 5 == 0;
+
+            if (!endlessTierMode && tiers != null && tierIndex < tiers.Length)
+                return tiers[tierIndex];
+
+            // Curated early tiers, then true exponential endless growth anchored at Tier 4 (plus boss multiplier every 5th tier)
+            float baseHp = tierNum switch
+            {
+                1 => 450f,
+                2 => 950f,
+                3 => 1750f,
+                4 => 2950f,
+                _ => Mathf.Min(999_999_950f, Mathf.Round((2950f * Mathf.Pow(Mathf.Max(1.05f, endlessHpGrowthFactor), tierNum - 4)) / 50f) * 50f)
+            };
+            if (isBoss)
+                baseHp = Mathf.Min(999_999_950f, Mathf.Round((baseHp * Mathf.Max(1f, bossTierHpMultiplier)) / 50f) * 50f);
+
+            string rankName = EndlessRankNames[tierIndex % EndlessRankNames.Length];
+            string fullTitle = isBoss
+                ? $"TIER {tierNum} — {rankName} [BOSS]"
+                : $"TIER {tierNum} — {rankName}";
+
+            float scale = Mathf.Min(2.15f, 1.25f + tierIndex * 0.11f + (isBoss ? 0.10f : 0f));
+            Color tint = isBoss
+                ? new Color(0.92f, 0.72f, 1.00f, 1f)
+                : EndlessTierTints[tierIndex % EndlessTierTints.Length];
+
+            int baseSouls = 2 + tierIndex;
+            int souls = isBoss ? baseSouls * 2 : baseSouls;
+            int bones = (12 + tierIndex * 14) * (isBoss ? 2 : 1);
+
+            return new CastleTierSpec
+            {
+                tierNumber = tierNum,
+                tierName = fullTitle,
+                maxHealth = baseHp,
+                visualScale = scale,
+                tintColor = tint,
+                clearSoulOrbs = souls,
+                clearBonusBones = bones
+            };
+        }
+
+        public void ApplyTier(int tierIndex, bool playPop = true)
+        {
+            CurrentTierIndex = Mathf.Max(0, tierIndex);
+            var spec = BuildSpecForTier(CurrentTierIndex);
+            _activeSpec = spec;
+
+            maxHealth = spec.maxHealth;
             _currentHealth = maxHealth;
             _attackers.Clear();
             for (int i = 0; i < _thresholdTriggered.Length; i++)
                 _thresholdTriggered[i] = false;
 
-            _flashTimer = 0f;
-            _shakeTimer = 0f;
+            _baseVisualScale = Vector3.one * spec.visualScale;
+            bodyRadius = 1.65f * spec.visualScale;
+
             if (_visualRoot != null)
             {
                 _visualRoot.localScale = _baseVisualScale;
                 _visualRoot.gameObject.SetActive(true);
             }
-            SetFlash(0f);
+            if (_bodyRenderer != null)
+            {
+                _bodyRenderer.color = spec.tintColor;
+            }
+
+            _flashTimer = playPop ? 0.16f : 0f;
+            _shakeTimer = playPop ? 0.25f : 0f;
+            SetFlash(playPop ? 0.85f : 0f);
             HealthChanged?.Invoke(_currentHealth, maxHealth);
         }
 
@@ -105,21 +244,42 @@ namespace BreakMyBones
             ProceduralSfx.Instance?.PlayHit(false);
 
             HealthChanged?.Invoke(_currentHealth, maxHealth);
+            if (_currentHealth > 0f)
+                CastleDamaged?.Invoke(hitFromWorldPos);
 
             float ratio = HealthRatio;
-            CheckThreshold(0, 0.75f, 75, soulOrbs: 2, ratio);
-            CheckThreshold(1, 0.50f, 50, soulOrbs: 3, ratio);
-            CheckThreshold(2, 0.25f, 25, soulOrbs: 4, ratio);
+            int tierBonus = tieredProgressionEnabled ? CurrentTierIndex + (IsBossTier ? 1 : 0) : 0;
+            CheckThreshold(0, 0.75f, 75, soulOrbs: 1 + tierBonus, ratio);
+            CheckThreshold(1, 0.50f, 50, soulOrbs: 2 + tierBonus, ratio);
+            CheckThreshold(2, 0.25f, 25, soulOrbs: 3 + tierBonus, ratio);
 
             if (_currentHealth <= 0f)
             {
                 _attackers.Clear();
-                TacticalCameraController.Instance?.AddTrauma(0.65f);
-                ProceduralSfx.Instance?.PlayVictory();
-                VfxPoolManager.Instance?.PlayImpactSparks(Position, GamePalette.SoulViolet, 36);
-                VfxPoolManager.Instance?.PlayImpactSparks(Position, GamePalette.AmberGold, 30);
-                GameRunManager.Instance?.SpawnCurrencyDrops(Position, boneCount: 25, soulOrbCount: 6);
-                CastleDestroyed?.Invoke();
+                bool hasNextTier = tieredProgressionEnabled && (endlessTierMode || (tiers != null && CurrentTierIndex < tiers.Length - 1));
+                if (hasNextTier)
+                {
+                    var clearedSpec = _activeSpec;
+                    TacticalCameraController.Instance?.AddTrauma(0.55f);
+                    ProceduralSfx.Instance?.PlaySoulMilestone();
+                    VfxPoolManager.Instance?.PlayImpactSparks(Position, GamePalette.SoulViolet, 32);
+                    VfxPoolManager.Instance?.PlayImpactSparks(Position, GamePalette.NecroCyan, 24);
+                    GameRunManager.Instance?.SpawnCurrencyDrops(Position, clearedSpec.clearBonusBones, clearedSpec.clearSoulOrbs);
+
+                    int nextIndex = CurrentTierIndex + 1;
+                    TierCleared?.Invoke(clearedSpec.tierNumber, nextIndex, clearedSpec.clearSoulOrbs);
+                }
+                else
+                {
+                    int finalBones = tieredProgressionEnabled ? _activeSpec.clearBonusBones : 25;
+                    int finalSouls = tieredProgressionEnabled ? _activeSpec.clearSoulOrbs : 6;
+                    TacticalCameraController.Instance?.AddTrauma(0.65f);
+                    ProceduralSfx.Instance?.PlayVictory();
+                    VfxPoolManager.Instance?.PlayImpactSparks(Position, GamePalette.SoulViolet, 36);
+                    VfxPoolManager.Instance?.PlayImpactSparks(Position, GamePalette.AmberGold, 30);
+                    GameRunManager.Instance?.SpawnCurrencyDrops(Position, boneCount: finalBones, soulOrbCount: finalSouls);
+                    CastleDestroyed?.Invoke();
+                }
             }
         }
 
@@ -149,7 +309,7 @@ namespace BreakMyBones
             if (_shakeTimer > 0f && _visualRoot != null)
             {
                 _shakeTimer -= Time.deltaTime;
-                float s = Mathf.Sin(Time.time * 60f) * 0.055f * (_shakeTimer / 0.12f);
+                float s = Mathf.Sin(Time.time * 60f) * 0.055f * Mathf.Clamp01(_shakeTimer / 0.14f);
                 _visualRoot.localScale = new Vector3(_baseVisualScale.x * (1f + s), _baseVisualScale.y * (1f - s), 1f);
                 if (_shakeTimer <= 0f) _visualRoot.localScale = _baseVisualScale;
             }

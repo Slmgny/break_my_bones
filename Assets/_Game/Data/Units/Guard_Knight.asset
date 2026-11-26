@@ -15,18 +15,23 @@ MonoBehaviour:
   unitId: guard_knight
   displayName: Armored Knight
   team: 1
-  maxHealth: 95
-  attackDamage: 14
-  attacksPerSecond: 0.95
-  moveSpeed: 2.3
-  aggroRange: 3.7
+  maxHealth: 62
+  attackDamage: 10
+  attacksPerSecond: 1
+  moveSpeed: 2.45
+  aggroRange: 10
   attackRange: 1
-  leashRange: 4.8
+  leashRange: 20
+  alertCallRadius: 12
   bodyRadius: 0.494
-  maxAttackers: 4
+  maxAttackers: 3
   maxCleaveTargets: 1
-  boneDropMin: 6
-  boneDropMax: 8
+  isRanged: 0
+  projectileSprite: {fileID: 0}
+  projectileSpeed: 14
+  projectileArcHeight: 0.45
+  boneDropMin: 3
+  boneDropMax: 5
   bonusSoulOrbs: 0
   visualLocalOffset: {x: -0.25, y: -2.5}
   scaleMultiplier: 1.3

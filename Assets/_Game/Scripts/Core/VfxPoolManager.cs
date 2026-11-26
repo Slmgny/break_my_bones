@@ -61,6 +61,54 @@ namespace BreakMyBones
             PlayImpactSparks(pos - new Vector2(0f, 0.25f), col, isElite ? 14 : 9);
         }
 
+        public void PlayShockwaveRing(Vector2 center, float maxRadius, Color color, float duration = 0.60f)
+        {
+            StartCoroutine(AnimateShockwaveRing(center, maxRadius, color, duration));
+        }
+
+        private IEnumerator AnimateShockwaveRing(Vector2 center, float maxRadius, Color color, float duration)
+        {
+            var go = new GameObject("ShockwaveRing");
+            go.transform.SetParent(_poolRoot, false);
+            go.transform.position = new Vector3(center.x, center.y, 0f);
+
+            var lr = go.AddComponent<LineRenderer>();
+            lr.useWorldSpace = false;
+            lr.loop = true;
+            lr.material = new Material(Shader.Find("Sprites/Default"));
+            lr.sortingLayerName = "VFX";
+            lr.sortingOrder = 32;
+
+            const int segments = 48;
+            lr.positionCount = segments;
+
+            float elapsed = 0f;
+            while (elapsed < duration)
+            {
+                elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(elapsed / duration);
+                float eased = Ease.OutCubic(t);
+                float r = Mathf.Lerp(1.6f, maxRadius, eased);
+                float width = Mathf.Lerp(0.45f, 0.06f, t);
+                float alpha = (1f - t) * 0.92f;
+
+                lr.startWidth = width;
+                lr.endWidth = width;
+                Color c = new Color(color.r, color.g, color.b, alpha);
+                lr.startColor = c;
+                lr.endColor = c;
+
+                for (int i = 0; i < segments; i++)
+                {
+                    float a = (i / (float)segments) * Mathf.PI * 2f;
+                    lr.SetPosition(i, new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, 0f));
+                }
+                yield return null;
+            }
+
+            if (go != null) Destroy(go);
+        }
+
         public void SpawnFloatingText(Vector2 worldPos, string content, Color color, float scale = 1f)
         {
             if (_floatingTextPool == null) return;
@@ -70,6 +118,43 @@ namespace BreakMyBones
             txt.transform.position = new Vector3(worldPos.x + Random.Range(-0.18f, 0.18f), worldPos.y + 0.65f, 0f);
             txt.transform.localScale = Vector3.one * (0.6f * scale);
             StartCoroutine(AnimateFloatingText(txt, scale));
+        }
+
+        public void SpawnAlertExclamation(Vector2 unitWorldPos)
+        {
+            if (_floatingTextPool == null) return;
+            var txt = _floatingTextPool.Get();
+            txt.text = "!";
+            txt.color = new Color(1.0f, 0.16f, 0.20f, 1.0f);
+            txt.transform.position = new Vector3(unitWorldPos.x, unitWorldPos.y + 1.38f, 0f);
+            txt.transform.localScale = Vector3.one * 0.45f;
+            StartCoroutine(AnimateAlertExclamation(txt));
+        }
+
+        private IEnumerator AnimateAlertExclamation(TextMeshPro txt)
+        {
+            Vector3 startPos = txt.transform.position;
+            Color baseCol = txt.color;
+            const float duration = 0.72f;
+            float elapsed = 0f;
+
+            while (elapsed < duration)
+            {
+                elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(elapsed / duration);
+                float pop = t < 0.22f
+                    ? Mathf.Lerp(0.45f, 1.85f, Ease.OutBack(t / 0.22f))
+                    : (t < 0.65f ? Mathf.Lerp(1.85f, 1.55f, (t - 0.22f) / 0.43f) : 1.55f);
+                txt.transform.localScale = Vector3.one * pop;
+                txt.transform.position = startPos + new Vector3(0f, Ease.OutCubic(Mathf.Min(1f, t * 1.8f)) * 0.38f, 0f);
+
+                float alpha = t < 0.68f ? 1f : 1f - ((t - 0.68f) / 0.32f);
+                txt.color = new Color(baseCol.r, baseCol.g, baseCol.b, alpha);
+                yield return null;
+            }
+
+            if (txt != null && txt.gameObject.activeSelf)
+                _floatingTextPool.Release(txt);
         }
 
         private IEnumerator AnimateFloatingText(TextMeshPro txt, float targetScale)

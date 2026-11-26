@@ -15,15 +15,15 @@ namespace BreakMyBones
 
         [Header("Zoom Settings")]
         public float minOrthoSize = 3.6f;
-        public float maxOrthoSize = 15.0f;
-        public float overviewOrthoSize = 14.5f;
-        public float defaultGameplayOrthoSize = 10.5f;
-        public float zoomStep = 1.35f;
-        public float zoomSmoothTime = 0.11f;
+        public float maxOrthoSize = 75.0f;
+        public float overviewOrthoSize = 42.0f;
+        public float defaultGameplayOrthoSize = 15.0f;
+        public float zoomStep = 2.4f;
+        public float zoomSmoothTime = 0.10f;
 
         [Header("Pan Settings")]
-        public float keyboardPanSpeed = 14f;
-        public Rect worldBounds = new Rect(-19f, -14f, 38f, 28f);
+        public float keyboardPanSpeed = 20f;
+        public Rect worldBounds = new Rect(-64f, -42f, 128f, 84f);
 
         private Camera _cam;
         private Vector3 _rigPosition;
@@ -51,12 +51,21 @@ namespace BreakMyBones
             _cam.orthographicSize = _targetOrthoSize;
         }
 
+        private void Start()
+        {
+            // Ensure bounds & zoom limits are always synced after all Awake() calls complete
+            BattleGridManager.Instance?.SyncCameraBounds();
+        }
+
         public void ConfigureBounds(Rect bounds, float fullViewOrthoSize)
         {
-            worldBounds = bounds;
-            maxOrthoSize = Mathf.Max(8f, fullViewOrthoSize);
-            overviewOrthoSize = maxOrthoSize * 0.96f;
-            defaultGameplayOrthoSize = Mathf.Clamp(maxOrthoSize * 0.74f, minOrthoSize, maxOrthoSize);
+            // Add generous pan margin around the painted arena so players can inspect borders comfortably
+            worldBounds = new Rect(bounds.x - 10f, bounds.y - 10f, bounds.width + 20f, bounds.height + 20f);
+            overviewOrthoSize = Mathf.Max(22f, fullViewOrthoSize);
+            maxOrthoSize = Mathf.Max(60f, overviewOrthoSize * 1.85f);
+            defaultGameplayOrthoSize = Mathf.Clamp(overviewOrthoSize * 0.42f, 11.5f, Mathf.Min(20f, maxOrthoSize));
+            zoomStep = Mathf.Max(2.2f, maxOrthoSize * 0.06f);
+            keyboardPanSpeed = Mathf.Max(18f, maxOrthoSize * 0.55f);
             _targetOrthoSize = Mathf.Clamp(_targetOrthoSize, minOrthoSize, maxOrthoSize);
             ClampRigPosition();
         }
@@ -161,7 +170,8 @@ namespace BreakMyBones
                     Vector3 worldBefore = _cam.ScreenToWorldPoint(new Vector3(mouseScreen.x, mouseScreen.y, 10f));
 
                     float prevTarget = _targetOrthoSize;
-                    _targetOrthoSize = Mathf.Clamp(_targetOrthoSize - dir * zoomStep, minOrthoSize, maxOrthoSize);
+                    float dynamicStep = Mathf.Max(1.1f, _targetOrthoSize * 0.18f);
+                    _targetOrthoSize = Mathf.Clamp(_targetOrthoSize - dir * dynamicStep, minOrthoSize, maxOrthoSize);
 
                     // Subtle zoom-toward-cursor bias when zooming in
                     if (dir > 0f && prevTarget > minOrthoSize + 0.05f)
