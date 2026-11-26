@@ -1,0 +1,732 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Tilemaps;
+
+namespace BreakMyBones
+{
+    public enum CellTerrain
+    {
+        OuterSpawnZone,
+        CourtyardWalkable,
+        Road,
+        ImpassableWall,
+        CastleCore
+    }
+
+    /// <summary>
+    /// Owns the 36x26 tactical courtyard layout, paints the Tilemaps using the user's 16x16 Tileset & Decorations,
+    /// manages Destructible Barricades, and keeps the FlowField & SpatialHashGrid updated.
+    /// </summary>
+    public class BattleGridManager : MonoBehaviour
+    {
+        public static BattleGridManager Instance { get; private set; }
+
+        public const int GridWidth = 36;
+        public const int GridHeight = 26;
+        public const float CellSize = 1.0f;
+        public const int SpawnPerimeterThickness = 3;
+
+        [Header("Map Authoring Mode")]
+        [Tooltip("When true and GroundTilemap has painted tiles, reads your hand-painted Ground, Wall, and SpawnZone tilemaps instead of generating a procedural map.")]
+        public bool useScenePaintedTilemaps = true;
+
+        [Header("Tile References")]
+        public Tilemap groundTilemap;
+        public Tilemap wallTilemap;
+        public Tilemap overlayTilemap;
+        public Tilemap decorTilemap;
+
+        public Sprite outerGrassSprite;
+        public Sprite outerGrassDetailSprite;
+        public Sprite innerGrassSprite;
+        public Sprite innerGrassTuftSprite;
+        public Sprite dirtRoadSprite;
+        public Sprite dirtCobbleSprite;
+        public Sprite stoneWallSprite;
+        public Sprite waterTileSprite;
+
+        [Header("Prop & Barricade Sprites")]
+        public Sprite logBarricadeSprite;
+        public Sprite stoneBarricadeSprite;
+        public Sprite[] perimeterTreeSprites;
+        public Sprite[] bushAndRockSprites;
+        public Material hitFlashMaterial;
+
+        private CellTerrain[,] _terrain;
+        private bool[,] _barricadeBlocked;
+        private readonly List<Vector2Int> _castleGoalCells = new List<Vector2Int>();
+        private readonly List<DestructibleBarricade> _barricades = new List<DestructibleBarricade>();
+        private readonly List<GuardSpawnPoint> _initialGuardSpawns = new List<GuardSpawnPoint>();
+
+        public FlowField Flow { get; private set; }
+        public SpatialHashGrid SpatialGrid { get; private set; }
+        public Vector2 Origin => new Vector2(-GridWidth * 0.5f * CellSize, -GridHeight * 0.5f * CellSize);
+        public Rect WorldBounds => new Rect(Origin.x - 1f, Origin.y - 1f, GridWidth * CellSize + 2f, GridHeight * CellSize + 2f);
+        public IReadOnlyList<GuardSpawnPoint> InitialGuardSpawns => _initialGuardSpawns;
+        public IReadOnlyList<DestructibleBarricade> Barricades => _barricades;
+
+        public struct GuardSpawnPoint
+        {
+            public Vector2 Position;
+            public GuardArchetype Archetype;
+        }
+
+        public enum GuardArchetype
+        {
+            Soldier,
+            Knight,
+            Templar,
+            Priest
+        }
+
+        private void Awake()
+        {
+            Instance = this;
+            InitializeArena();
+        }
+
+        public void InitializeArena()
+        {
+            if (_terrain != null) return;
+
+            _terrain = new CellTerrain[GridWidth, GridHeight];
+            _barricadeBlocked = new bool[GridWidth, GridHeight];
+            Flow = new FlowField(GridWidth, GridHeight, CellSize, Origin);
+            SpatialGrid = new SpatialHashGrid(GridWidth, GridHeight, CellSize, Origin, 512);
+
+            bool hasAuthoredTiles = useScenePaintedTilemaps && HasAnyPaintedTiles(groundTilemap);
+            if (hasAuthoredTiles)
+            {
+                ReadTerrainFromSceneTilemaps();
+                SpawnDefaultGuardsForAuthoredMap();
+            }
+            else
+            {
+                BuildCourtyardLayout();
+                PaintTilemapsAndProps();
+                SpawnBarricades();
+            }
+
+            RebuildFlowField();
+
+            if (TacticalCameraController.Instance != null)
+            {
+                TacticalCameraController.Instance.ConfigureBounds(WorldBounds, 14.5f);
+            }
+        }
+
+        private static bool HasAnyPaintedTiles(Tilemap tm)
+        {
+            if (tm == null) return false;
+            tm.CompressBounds();
+            var b = tm.cellBounds;
+            return b.size.x > 0 && b.size.y > 0;
+        }
+
+        private void ReadTerrainFromSceneTilemaps()
+        {
+            _castleGoalCells.Clear();
+            _initialGuardSpawns.Clear();
+
+            int halfW = GridWidth / 2;
+            int halfH = GridHeight / 2;
+
+            for (int y = 0; y < GridHeight; y++)
+            {
+                for (int x = 0; x < GridWidth; x++)
+                {
+                    var cellPos = new Vector3Int(x - halfW, y - halfH, 0);
+                    bool hasWall = wallTilemap != null && wallTilemap.HasTile(cellPos);
+                    bool hasSpawn = overlayTilemap != null && overlayTilemap.HasTile(cellPos);
+                    bool hasGround = groundTilemap != null && groundTilemap.HasTile(cellPos);
+
+                    if (hasWall)
+                        _terrain[x, y] = CellTerrain.ImpassableWall;
+                    else if (hasSpawn)
+                        _terrain[x, y] = CellTerrain.OuterSpawnZone;
+                    else if (hasGround)
+                        _terrain[x, y] = CellTerrain.CourtyardWalkable;
+                    else
+                        _terrain[x, y] = CellTerrain.ImpassableWall;
+                }
+            }
+
+            // Mark Castle core around MainCastle position and surrounding goal ring
+            Vector2 castleWorldPos = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
+            Vector2Int castleCenter = Flow.WorldToCell(castleWorldPos);
+
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -2; dx <= 1; dx++)
+                {
+                    int gx = castleCenter.x + dx;
+                    int gy = castleCenter.y + dy;
+                    if (Flow.InBounds(gx, gy))
+                        _terrain[gx, gy] = CellTerrain.CastleCore;
+                }
+            }
+
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                for (int dx = -3; dx <= 2; dx++)
+                {
+                    int gx = castleCenter.x + dx;
+                    int gy = castleCenter.y + dy;
+                    if (Flow.InBounds(gx, gy) && _terrain[gx, gy] != CellTerrain.CastleCore && _terrain[gx, gy] != CellTerrain.ImpassableWall)
+                        _castleGoalCells.Add(new Vector2Int(gx, gy));
+                }
+            }
+
+            // Register any barricades placed manually in the scene under BattleGrid
+            _barricades.Clear();
+            foreach (var bar in GetComponentsInChildren<DestructibleBarricade>(true))
+            {
+                _barricades.Add(bar);
+                bar.Destroyed -= OnBarricadeDestroyed;
+                bar.Destroyed += OnBarricadeDestroyed;
+                if (bar.occupiedCells != null)
+                {
+                    foreach (var c in bar.occupiedCells)
+                        if (Flow.InBounds(c.x, c.y)) _barricadeBlocked[c.x, c.y] = true;
+                }
+            }
+        }
+
+        private void SpawnDefaultGuardsForAuthoredMap()
+        {
+            Vector2 castlePos = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
+            Vector2[] ringOffsets =
+            {
+                new Vector2(0f, -5.5f), new Vector2(0f, 5.5f), new Vector2(-8.5f, 0f), new Vector2(8.5f, 0f),
+                new Vector2(-4.5f, -3.5f), new Vector2(4.5f, -3.5f), new Vector2(-4.5f, 3.5f), new Vector2(4.5f, 3.5f)
+            };
+
+            foreach (var off in ringOffsets)
+            {
+                AddGuardSquad(castlePos + off, 3, 1.1f, GuardArchetype.Soldier);
+            }
+
+            Vector2[] royalOffsets = { new Vector2(-2.2f, -2.4f), new Vector2(2.2f, -2.4f), new Vector2(-3.2f, 0.2f), new Vector2(3.2f, 0.2f) };
+            foreach (var off in royalOffsets)
+            {
+                Vector2 p = castlePos + off;
+                if (IsWalkableWorldPos(p))
+                    _initialGuardSpawns.Add(new GuardSpawnPoint { Position = p, Archetype = GuardArchetype.Knight });
+            }
+        }
+
+        private void OnDrawGizmos()
+        {
+            // Draw outer 36x26 painting guide frame in Scene View so hand-painting stays aligned with the camera
+            Gizmos.color = new Color(0.24f, 0.91f, 0.71f, 0.45f);
+            Gizmos.DrawWireCube(Vector3.zero, new Vector3(GridWidth * CellSize, GridHeight * CellSize, 0f));
+
+            Gizmos.color = new Color(0.24f, 0.91f, 0.71f, 0.22f);
+            float innerW = (GridWidth - SpawnPerimeterThickness * 2) * CellSize;
+            float innerH = (GridHeight - SpawnPerimeterThickness * 2) * CellSize;
+            Gizmos.DrawWireCube(Vector3.zero, new Vector3(innerW, innerH, 0f));
+        }
+
+        public void ResetBarricadesAndRebuild()
+        {
+            for (int x = 0; x < GridWidth; x++)
+                for (int y = 0; y < GridHeight; y++)
+                    _barricadeBlocked[x, y] = false;
+
+            for (int i = 0; i < _barricades.Count; i++)
+            {
+                var b = _barricades[i];
+                if (b == null) continue;
+                b.ResetBarricade();
+                foreach (var c in b.occupiedCells)
+                {
+                    if (Flow.InBounds(c.x, c.y))
+                        _barricadeBlocked[c.x, c.y] = true;
+                }
+            }
+            RebuildFlowField();
+        }
+
+        public bool IsValidSummonPosition(Vector2 worldPos)
+        {
+            if (Flow == null) return false;
+            int cx = Mathf.FloorToInt((worldPos.x - Origin.x) / CellSize);
+            int cy = Mathf.FloorToInt((worldPos.y - Origin.y) / CellSize);
+            if (!Flow.InBounds(cx, cy)) return false;
+            return _terrain[cx, cy] == CellTerrain.OuterSpawnZone;
+        }
+
+        public bool IsWalkableWorldPos(Vector2 worldPos)
+        {
+            int cx = Mathf.FloorToInt((worldPos.x - Origin.x) / CellSize);
+            int cy = Mathf.FloorToInt((worldPos.y - Origin.y) / CellSize);
+            if (!Flow.InBounds(cx, cy)) return false;
+            return _terrain[cx, cy] != CellTerrain.ImpassableWall && _terrain[cx, cy] != CellTerrain.CastleCore;
+        }
+
+        public Vector2 PushOutOfWalls(Vector2 desiredPos, Vector2 previousPos)
+        {
+            // Clamp inside arena bounds
+            float minX = Origin.x + 0.4f;
+            float maxX = Origin.x + GridWidth * CellSize - 0.4f;
+            float minY = Origin.y + 0.4f;
+            float maxY = Origin.y + GridHeight * CellSize - 0.4f;
+            desiredPos.x = Mathf.Clamp(desiredPos.x, minX, maxX);
+            desiredPos.y = Mathf.Clamp(desiredPos.y, minY, maxY);
+
+            if (IsWalkableWorldPos(desiredPos))
+                return desiredPos;
+
+            // Try sliding horizontally or vertically
+            Vector2 slideX = new Vector2(desiredPos.x, previousPos.y);
+            if (IsWalkableWorldPos(slideX)) return slideX;
+
+            Vector2 slideY = new Vector2(previousPos.x, desiredPos.y);
+            if (IsWalkableWorldPos(slideY)) return slideY;
+
+            return previousPos;
+        }
+
+        public void RebuildFlowField()
+        {
+            for (int y = 0; y < GridHeight; y++)
+            {
+                for (int x = 0; x < GridWidth; x++)
+                {
+                    byte cost = 10;
+                    switch (_terrain[x, y])
+                    {
+                        case CellTerrain.Road:
+                            cost = 8;
+                            break;
+                        case CellTerrain.OuterSpawnZone:
+                        case CellTerrain.CourtyardWalkable:
+                            cost = 10;
+                            break;
+                        case CellTerrain.CastleCore:
+                            cost = 1;
+                            break;
+                        case CellTerrain.ImpassableWall:
+                            cost = FlowField.ImpassableCost;
+                            break;
+                    }
+
+                    if (_barricadeBlocked[x, y] && cost != FlowField.ImpassableCost)
+                    {
+                        // Destructible barricades add high path cost so units prefer breached gates,
+                        // while units right in front of an intact barricade march up to smash it.
+                        cost = 48;
+                    }
+
+                    Flow.SetCost(x, y, cost);
+                }
+            }
+
+            Flow.Rebuild(_castleGoalCells);
+        }
+
+        private void BuildCourtyardLayout()
+        {
+            _castleGoalCells.Clear();
+            _initialGuardSpawns.Clear();
+
+            int cxMid = GridWidth / 2;  // 18
+            int cyMid = GridHeight / 2; // 13
+
+            // 1. Default fill: outer 3-tile perimeter = OuterSpawnZone, interior = CourtyardWalkable
+            for (int y = 0; y < GridHeight; y++)
+            {
+                for (int x = 0; x < GridWidth; x++)
+                {
+                    bool isPerimeter = x < SpawnPerimeterThickness || x >= GridWidth - SpawnPerimeterThickness ||
+                                       y < SpawnPerimeterThickness || y >= GridHeight - SpawnPerimeterThickness;
+                    _terrain[x, y] = isPerimeter ? CellTerrain.OuterSpawnZone : CellTerrain.CourtyardWalkable;
+                }
+            }
+
+            // 2. Outer stone & moat fortification ring at distance 4 from edge (x=4, x=31, y=4, y=21)
+            for (int x = 4; x <= GridWidth - 5; x++)
+            {
+                _terrain[x, 4] = CellTerrain.ImpassableWall;
+                _terrain[x, 5] = CellTerrain.ImpassableWall;
+                _terrain[x, GridHeight - 5] = CellTerrain.ImpassableWall;
+                _terrain[x, GridHeight - 6] = CellTerrain.ImpassableWall;
+            }
+            for (int y = 4; y <= GridHeight - 5; y++)
+            {
+                _terrain[4, y] = CellTerrain.ImpassableWall;
+                _terrain[5, y] = CellTerrain.ImpassableWall;
+                _terrain[GridWidth - 5, y] = CellTerrain.ImpassableWall;
+                _terrain[GridWidth - 6, y] = CellTerrain.ImpassableWall;
+            }
+
+            // 3. Inner bastion pillars / wall segments creating tactical courtyard lanes & chokepoints
+            CarveWallRect(10, 9, 3, 2);
+            CarveWallRect(23, 9, 3, 2);
+            CarveWallRect(10, 15, 3, 2);
+            CarveWallRect(23, 15, 3, 2);
+
+            // Inner moat flank walls
+            CarveWallRect(13, 7, 2, 2);
+            CarveWallRect(21, 7, 2, 2);
+            CarveWallRect(13, 17, 2, 2);
+            CarveWallRect(21, 17, 2, 2);
+
+            // 4. Carve 4 grand dirt-road approaches through the outer fortification walls to the center!
+            // South Main Gate (4 tiles wide: x = 16..19)
+            for (int y = 2; y <= cyMid - 2; y++)
+                for (int x = cxMid - 2; x <= cxMid + 1; x++)
+                    _terrain[x, y] = y < SpawnPerimeterThickness ? CellTerrain.OuterSpawnZone : CellTerrain.Road;
+
+            // North Gate (4 tiles wide: x = 16..19)
+            for (int y = cyMid + 2; y <= GridHeight - 3; y++)
+                for (int x = cxMid - 2; x <= cxMid + 1; x++)
+                    _terrain[x, y] = y >= GridHeight - SpawnPerimeterThickness ? CellTerrain.OuterSpawnZone : CellTerrain.Road;
+
+            // West Gate (3 tiles tall: y = 12..14)
+            for (int x = 2; x <= cxMid - 3; x++)
+                for (int y = cyMid - 1; y <= cyMid + 1; y++)
+                    _terrain[x, y] = x < SpawnPerimeterThickness ? CellTerrain.OuterSpawnZone : CellTerrain.Road;
+
+            // East Gate (3 tiles tall: y = 12..14)
+            for (int x = cxMid + 3; x <= GridWidth - 3; x++)
+                for (int y = cyMid - 1; y <= cyMid + 1; y++)
+                    _terrain[x, y] = x >= GridWidth - SpawnPerimeterThickness ? CellTerrain.OuterSpawnZone : CellTerrain.Road;
+
+            // Courtyard plaza ring around the Castle
+            for (int y = cyMid - 3; y <= cyMid + 3; y++)
+                for (int x = cxMid - 4; x <= cxMid + 3; x++)
+                    _terrain[x, y] = CellTerrain.Road;
+
+            // 5. Central Castle Footprint (4x3 cells at x = 16..19, y = 12..14)
+            for (int y = cyMid - 1; y <= cyMid + 1; y++)
+            {
+                for (int x = cxMid - 2; x <= cxMid + 1; x++)
+                {
+                    _terrain[x, y] = CellTerrain.CastleCore;
+                }
+            }
+
+            // Goal cells = walkable road ring immediately surrounding the Castle so skeletons surround and bash the gates!
+            for (int y = cyMid - 2; y <= cyMid + 2; y++)
+            {
+                for (int x = cxMid - 3; x <= cxMid + 2; x++)
+                {
+                    if (_terrain[x, y] != CellTerrain.CastleCore)
+                        _castleGoalCells.Add(new Vector2Int(x, y));
+                }
+            }
+
+            // 6. Author ~36 Courtyard Defender Guard Positions (Gates + Flanks + Inner Royal Ring)
+            // South Gate garrison
+            AddGuardSquad(new Vector2(0f, -6.2f), 5, 1.15f, GuardArchetype.Soldier);
+            AddGuardSquad(new Vector2(0f, -4.0f), 2, 1.4f, GuardArchetype.Knight);
+
+            // North Gate garrison
+            AddGuardSquad(new Vector2(0f, 6.2f), 5, 1.15f, GuardArchetype.Soldier);
+            AddGuardSquad(new Vector2(0f, 4.0f), 2, 1.4f, GuardArchetype.Knight);
+
+            // West Gate garrison
+            AddGuardSquad(new Vector2(-9.8f, 0f), 4, 1.05f, GuardArchetype.Soldier);
+            AddGuardSquad(new Vector2(-6.2f, 0f), 2, 1.3f, GuardArchetype.Knight);
+
+            // East Gate garrison
+            AddGuardSquad(new Vector2(9.8f, 0f), 4, 1.05f, GuardArchetype.Soldier);
+            AddGuardSquad(new Vector2(6.2f, 0f), 2, 1.3f, GuardArchetype.Knight);
+
+            // Diagonal courtyard patrol squads
+            AddGuardSquad(new Vector2(-5.2f, -4.2f), 2, 1.1f, GuardArchetype.Soldier);
+            AddGuardSquad(new Vector2(5.2f, -4.2f), 2, 1.1f, GuardArchetype.Soldier);
+            AddGuardSquad(new Vector2(-5.2f, 4.2f), 2, 1.1f, GuardArchetype.Soldier);
+            AddGuardSquad(new Vector2(5.2f, 4.2f), 2, 1.1f, GuardArchetype.Soldier);
+
+            // Inner Castle Royal Guard Templars
+            _initialGuardSpawns.Add(new GuardSpawnPoint { Position = new Vector2(-1.6f, -2.3f), Archetype = GuardArchetype.Templar });
+            _initialGuardSpawns.Add(new GuardSpawnPoint { Position = new Vector2(1.6f, -2.3f), Archetype = GuardArchetype.Templar });
+            _initialGuardSpawns.Add(new GuardSpawnPoint { Position = new Vector2(-2.9f, 0.2f), Archetype = GuardArchetype.Knight });
+            _initialGuardSpawns.Add(new GuardSpawnPoint { Position = new Vector2(2.9f, 0.2f), Archetype = GuardArchetype.Knight });
+        }
+
+        private void AddGuardSquad(Vector2 center, int count, float spread, GuardArchetype type)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                float angle = (i / (float)Mathf.Max(1, count)) * Mathf.PI * 2f + 0.35f;
+                float r = count == 1 ? 0f : spread * (0.55f + 0.35f * (i % 2));
+                Vector2 p = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * r;
+                if (IsWalkableWorldPos(p))
+                {
+                    _initialGuardSpawns.Add(new GuardSpawnPoint { Position = p, Archetype = type });
+                }
+            }
+        }
+
+        private void CarveWallRect(int x0, int y0, int w, int h)
+        {
+            for (int y = y0; y < y0 + h; y++)
+                for (int x = x0; x < x0 + w; x++)
+                    if (Flow.InBounds(x, y))
+                        _terrain[x, y] = CellTerrain.ImpassableWall;
+        }
+
+        private void PaintTilemapsAndProps()
+        {
+            EnsureTilemapsExist();
+
+            groundTilemap.ClearAllTiles();
+            wallTilemap.ClearAllTiles();
+            overlayTilemap.ClearAllTiles();
+
+            var tOuterGrass = MakeTile(outerGrassSprite);
+            var tOuterDetail = MakeTile(outerGrassDetailSprite != null ? outerGrassDetailSprite : outerGrassSprite);
+            var tInnerGrass = MakeTile(innerGrassSprite);
+            var tInnerTuft = MakeTile(innerGrassTuftSprite != null ? innerGrassTuftSprite : innerGrassSprite);
+            var tRoad = MakeTile(dirtRoadSprite);
+            var tCobble = MakeTile(dirtCobbleSprite != null ? dirtCobbleSprite : dirtRoadSprite);
+            var tWall = MakeTile(stoneWallSprite);
+            var tWater = MakeTile(waterTileSprite != null ? waterTileSprite : stoneWallSprite);
+            var tSpawnTint = MakeColorTile(RuntimeSpriteFactory.WhitePixelSprite, GamePalette.SpawnZoneTint);
+
+            var rng = new System.Random(9001);
+
+            for (int y = 0; y < GridHeight; y++)
+            {
+                for (int x = 0; x < GridWidth; x++)
+                {
+                    var pos = new Vector3Int(x - GridWidth / 2, y - GridHeight / 2, 0);
+                    var terr = _terrain[x, y];
+
+                    switch (terr)
+                    {
+                        case CellTerrain.OuterSpawnZone:
+                            groundTilemap.SetTile(pos, rng.NextDouble() < 0.16 ? tOuterDetail : tOuterGrass);
+                            overlayTilemap.SetTile(pos, tSpawnTint);
+                            break;
+
+                        case CellTerrain.CourtyardWalkable:
+                            groundTilemap.SetTile(pos, rng.NextDouble() < 0.18 ? tInnerTuft : tInnerGrass);
+                            break;
+
+                        case CellTerrain.Road:
+                        case CellTerrain.CastleCore:
+                            groundTilemap.SetTile(pos, rng.NextDouble() < 0.25 ? tCobble : tRoad);
+                            break;
+
+                        case CellTerrain.ImpassableWall:
+                            groundTilemap.SetTile(pos, tInnerGrass);
+                            bool outerMoatRow = (x == 4 || x == GridWidth - 5 || y == 4 || y == GridHeight - 5);
+                            wallTilemap.SetTile(pos, outerMoatRow ? tWater : tWall);
+                            break;
+                    }
+                }
+            }
+
+            BuildSpawnPerimeterBorderLine();
+            ScatterDecorativeProps(rng);
+        }
+
+        private void EnsureTilemapsExist()
+        {
+            var grid = GetComponent<Grid>();
+            if (grid == null) grid = gameObject.AddComponent<Grid>();
+            grid.cellSize = new Vector3(CellSize, CellSize, 0f);
+
+            if (groundTilemap == null)
+                groundTilemap = CreateChildTilemap("GroundTilemap", "Ground", 0);
+            if (overlayTilemap == null)
+                overlayTilemap = CreateChildTilemap("SpawnZoneOverlay", "Zones", 1);
+            if (wallTilemap == null)
+                wallTilemap = CreateChildTilemap("FortificationTilemap", "Ground", 2);
+        }
+
+        private Tilemap CreateChildTilemap(string objName, string sortingLayer, int order)
+        {
+            var existing = transform.Find(objName);
+            if (existing != null)
+            {
+                var tmExisting = existing.GetComponent<Tilemap>();
+                if (tmExisting != null) return tmExisting;
+            }
+
+            var go = new GameObject(objName);
+            go.transform.SetParent(transform, false);
+            var tm = go.AddComponent<Tilemap>();
+            var tr = go.AddComponent<TilemapRenderer>();
+            tr.sortingLayerName = sortingLayer;
+            tr.sortingOrder = order;
+            var unlitSpriteShader = Shader.Find("Sprites/Default");
+            if (unlitSpriteShader != null)
+                tr.sharedMaterial = new Material(unlitSpriteShader);
+            return tm;
+        }
+
+        private void BuildSpawnPerimeterBorderLine()
+        {
+            var existing = transform.Find("SpawnZoneInnerBorder");
+            if (existing != null) Destroy(existing.gameObject);
+
+            var borderGo = new GameObject("SpawnZoneInnerBorder");
+            borderGo.transform.SetParent(transform, false);
+            var lr = borderGo.AddComponent<LineRenderer>();
+            lr.useWorldSpace = true;
+            lr.loop = true;
+            lr.positionCount = 4;
+            lr.startWidth = 0.08f;
+            lr.endWidth = 0.08f;
+            lr.material = new Material(Shader.Find("Sprites/Default"));
+            lr.startColor = GamePalette.SpawnZoneLine;
+            lr.endColor = GamePalette.SpawnZoneLine;
+            lr.sortingLayerName = "Zones";
+            lr.sortingOrder = 5;
+
+            float xMin = Origin.x + SpawnPerimeterThickness * CellSize;
+            float xMax = Origin.x + (GridWidth - SpawnPerimeterThickness) * CellSize;
+            float yMin = Origin.y + SpawnPerimeterThickness * CellSize;
+            float yMax = Origin.y + (GridHeight - SpawnPerimeterThickness) * CellSize;
+
+            lr.SetPositions(new[]
+            {
+                new Vector3(xMin, yMin, 0f),
+                new Vector3(xMax, yMin, 0f),
+                new Vector3(xMax, yMax, 0f),
+                new Vector3(xMin, yMax, 0f)
+            });
+        }
+
+        private void ScatterDecorativeProps(System.Random rng)
+        {
+            var existing = transform.Find("EnvironmentProps");
+            if (existing != null) Destroy(existing.gameObject);
+
+            var root = new GameObject("EnvironmentProps").transform;
+            root.SetParent(transform, false);
+
+            // Place atmospheric trees at outer corners and stone/bush clusters near wall pillars
+            if (perimeterTreeSprites != null && perimeterTreeSprites.Length > 0)
+            {
+                Vector2[] treeSpots =
+                {
+                    new Vector2(-17.2f, -12.2f), new Vector2(17.2f, -12.2f),
+                    new Vector2(-17.2f, 12.2f),  new Vector2(17.2f, 12.2f),
+                    new Vector2(-17.4f, -5.5f),  new Vector2(17.4f, 5.5f),
+                    new Vector2(-17.4f, 5.5f),   new Vector2(17.4f, -5.5f)
+                };
+                for (int i = 0; i < treeSpots.Length; i++)
+                {
+                    var sp = perimeterTreeSprites[i % perimeterTreeSprites.Length];
+                    if (sp == null) continue;
+                    CreateDecorProp(root, $"Tree_{i}", sp, treeSpots[i], 0.85f);
+                }
+            }
+
+            if (bushAndRockSprites != null && bushAndRockSprites.Length > 0)
+            {
+                Vector2[] propSpots =
+                {
+                    new Vector2(-7.5f, -5.8f), new Vector2(7.5f, -5.8f),
+                    new Vector2(-7.5f, 5.8f),  new Vector2(7.5f, 5.8f),
+                    new Vector2(-11.2f, -3.5f), new Vector2(11.2f, -3.5f),
+                    new Vector2(-11.2f, 3.5f),  new Vector2(11.2f, 3.5f)
+                };
+                for (int i = 0; i < propSpots.Length; i++)
+                {
+                    var sp = bushAndRockSprites[rng.Next(bushAndRockSprites.Length)];
+                    if (sp == null) continue;
+                    CreateDecorProp(root, $"Prop_{i}", sp, propSpots[i], 1f);
+                }
+            }
+        }
+
+        private static void CreateDecorProp(Transform parent, string name, Sprite sp, Vector2 worldPos, float scale)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.position = worldPos;
+            go.transform.localScale = Vector3.one * scale;
+            var sg = go.AddComponent<UnityEngine.Rendering.SortingGroup>();
+            sg.sortingLayerName = "World";
+
+            var vis = new GameObject("Sprite").AddComponent<SpriteRenderer>();
+            vis.transform.SetParent(go.transform, false);
+            vis.sprite = sp;
+            vis.sortingLayerName = "World";
+            var b = sp.bounds;
+            vis.transform.localPosition = new Vector3(-b.center.x, -b.min.y, 0f);
+        }
+
+        private void SpawnBarricades()
+        {
+            foreach (var b in _barricades)
+                if (b != null) Destroy(b.gameObject);
+            _barricades.Clear();
+
+            var root = new GameObject("Barricades").transform;
+            root.SetParent(transform, false);
+
+            int cxMid = GridWidth / 2;  // 18
+            int cyMid = GridHeight / 2; // 13
+
+            // Place destructible wooden log / boulder barricades in the 4 gate chokepoints!
+            CreateBarricadePair(root, "SouthGateBarricade_L", logBarricadeSprite, new[] { new Vector2Int(cxMid - 2, 5), new Vector2Int(cxMid - 1, 5) }, 85f);
+            CreateBarricadePair(root, "SouthGateBarricade_R", logBarricadeSprite, new[] { new Vector2Int(cxMid, 5), new Vector2Int(cxMid + 1, 5) }, 85f);
+
+            CreateBarricadePair(root, "NorthGateBarricade_L", logBarricadeSprite, new[] { new Vector2Int(cxMid - 2, GridHeight - 6), new Vector2Int(cxMid - 1, GridHeight - 6) }, 85f);
+            CreateBarricadePair(root, "NorthGateBarricade_R", logBarricadeSprite, new[] { new Vector2Int(cxMid, GridHeight - 6), new Vector2Int(cxMid + 1, GridHeight - 6) }, 85f);
+
+            CreateBarricadePair(root, "WestGateBarricade", stoneBarricadeSprite != null ? stoneBarricadeSprite : logBarricadeSprite,
+                new[] { new Vector2Int(5, cyMid - 1), new Vector2Int(5, cyMid), new Vector2Int(5, cyMid + 1) }, 110f);
+
+            CreateBarricadePair(root, "EastGateBarricade", stoneBarricadeSprite != null ? stoneBarricadeSprite : logBarricadeSprite,
+                new[] { new Vector2Int(GridWidth - 6, cyMid - 1), new Vector2Int(GridWidth - 6, cyMid), new Vector2Int(GridWidth - 6, cyMid + 1) }, 110f);
+        }
+
+        private void CreateBarricadePair(Transform parent, string objName, Sprite sprite, Vector2Int[] cells, float hp)
+        {
+            Vector2 avg = Vector2.zero;
+            foreach (var c in cells)
+            {
+                avg += Flow.CellToWorldCenter(c.x, c.y);
+                _barricadeBlocked[c.x, c.y] = true;
+            }
+            avg /= Mathf.Max(1, cells.Length);
+
+            var go = new GameObject(objName);
+            go.transform.SetParent(parent, false);
+            go.transform.position = avg;
+
+            var bar = go.AddComponent<DestructibleBarricade>();
+            bar.Initialize(sprite != null ? sprite : RuntimeSpriteFactory.WhitePixelSprite, hitFlashMaterial, cells, hp);
+            bar.Destroyed += OnBarricadeDestroyed;
+            _barricades.Add(bar);
+        }
+
+        private void OnBarricadeDestroyed(DestructibleBarricade barricade)
+        {
+            if (barricade.occupiedCells != null)
+            {
+                foreach (var c in barricade.occupiedCells)
+                {
+                    if (Flow.InBounds(c.x, c.y))
+                        _barricadeBlocked[c.x, c.y] = false;
+                }
+            }
+            RebuildFlowField();
+        }
+
+        private static Tile MakeTile(Sprite sp)
+        {
+            var t = ScriptableObject.CreateInstance<Tile>();
+            t.sprite = sp != null ? sp : RuntimeSpriteFactory.WhitePixelSprite;
+            t.color = Color.white;
+            return t;
+        }
+
+        private static Tile MakeColorTile(Sprite sp, Color col)
+        {
+            var t = ScriptableObject.CreateInstance<Tile>();
+            t.sprite = sp;
+            t.color = col;
+            return t;
+        }
+    }
+}

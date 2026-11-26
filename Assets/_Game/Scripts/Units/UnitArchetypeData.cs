@@ -1,0 +1,58 @@
+using System;
+using UnityEngine;
+
+namespace BreakMyBones
+{
+    [Serializable]
+    public class SpriteClipData
+    {
+        public string clipName;
+        public Sprite[] frames;
+        public float[] frameDurations;
+        public float totalDuration;
+        public int impactFrameIndex = -1;
+        public bool loop;
+    }
+
+    /// <summary>
+    /// Data-driven unit definition holding combat stats and pre-extracted Aseprite animation frames.
+    /// Supports automatic impact-frame synchronization (reads Aseprite 'OnAttackHit' event or defaults to 55% swing frame).
+    /// </summary>
+    [CreateAssetMenu(menuName = "BreakMyBones/Unit Archetype", fileName = "UnitArchetype")]
+    public class UnitArchetypeData : ScriptableObject
+    {
+        [Header("Identity")]
+        public string unitId = "skeleton";
+        public string displayName = "Skeleton Warrior";
+        public TeamId team = TeamId.Skeleton;
+
+        [Header("Base Combat Stats")]
+        public float maxHealth = 38f;
+        public float attackDamage = 9f;
+        public float attacksPerSecond = 1.15f;
+        public float moveSpeed = 2.85f;
+        public float aggroRange = 3.2f;
+        public float attackRange = 0.92f;
+        public float leashRange = 4.5f;
+        public float bodyRadius = 0.36f;
+        public int maxAttackers = 3;
+        public int maxCleaveTargets = 1;
+
+        [Header("Rewards (Defenders)")]
+        public int boneDropMin = 2;
+        public int boneDropMax = 3;
+        public int bonusSoulOrbs = 0;
+
+        [Header("Visual & Feet Alignment")]
+        public Vector2 visualLocalOffset;
+        public float scaleMultiplier = 1f;
+
+        [Header("Aseprite Clips")]
+        public SpriteClipData summonClip;
+        public SpriteClipData idleClip;
+        public SpriteClipData walkClip;
+        public SpriteClipData[] attackClips;
+        public SpriteClipData hurtClip;
+        public SpriteClipData deathClip;
+    }
+}

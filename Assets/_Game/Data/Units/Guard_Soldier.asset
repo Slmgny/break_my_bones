@@ -1,0 +1,148 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 05cb4132193df6046870cddc19995a38, type: 3}
+  m_Name: Guard_Soldier
+  m_EditorClassIdentifier: Assembly-CSharp::BreakMyBones.UnitArchetypeData
+  unitId: guard_soldier
+  displayName: Castle Footman
+  team: 1
+  maxHealth: 50
+  attackDamage: 9
+  attacksPerSecond: 1.05
+  moveSpeed: 2.5
+  aggroRange: 3.5
+  attackRange: 0.92
+  leashRange: 4.5
+  bodyRadius: 0.475
+  maxAttackers: 3
+  maxCleaveTargets: 1
+  boneDropMin: 3
+  boneDropMax: 4
+  bonusSoulOrbs: 0
+  visualLocalOffset: {x: 0.03125, y: -2.5}
+  scaleMultiplier: 1.25
+  summonClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  idleClip:
+    clipName: Idle
+    frames:
+    - {fileID: -3481032571007402497, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -7212205307797213199, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -7785520013094162175, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 8895685342161545826, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 5707410042193952931, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 8705446881727130456, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    frameDurations:
+    - 0.1
+    - 0.1
+    - 0.10000001
+    - 0.099999994
+    - 0.099999994
+    - 0.100000024
+    totalDuration: 0.6
+    impactFrameIndex: -1
+    loop: 1
+  walkClip:
+    clipName: Walk
+    frames:
+    - {fileID: 2298513709349630331, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 1009791737378793237, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -737064359504336157, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 7013793676120359892, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -2364205770995311423, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 5075222906440484551, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -7797377848257913366, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -4485533591568744413, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    frameDurations:
+    - 0.099999964
+    - 0.100000024
+    - 0.099999964
+    - 0.100000024
+    - 0.100000024
+    - 0.100000024
+    - 0.099999905
+    - 0.100000024
+    totalDuration: 0.79999995
+    impactFrameIndex: -1
+    loop: 1
+  attackClips:
+  - clipName: Attack01
+    frames:
+    - {fileID: -3017526402677837309, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -3844494879498096527, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 4429047344595549151, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 8124870627602779804, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 8338388217464890812, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 8852496575231192837, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    frameDurations:
+    - 0.100000024
+    - 0.100000024
+    - 0.100000024
+    - 0.099999905
+    - 0.100000024
+    - 0.100000024
+    totalDuration: 0.6
+    impactFrameIndex: 3
+    loop: 0
+  - clipName: Attack02
+    frames:
+    - {fileID: 2087668628115053640, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 5031151658372907613, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -1380116009997148697, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -7139493666338273854, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 1772362755868662186, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 6800302488105180859, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    frameDurations:
+    - 0.099999905
+    - 0.10000014
+    - 0.099999905
+    - 0.10000014
+    - 0.099999905
+    - 0.100000024
+    totalDuration: 0.6
+    impactFrameIndex: 3
+    loop: 0
+  hurtClip:
+    clipName: Hurt
+    frames:
+    - {fileID: -1741478118697739867, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -3245914267968938090, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -5670825932693776065, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 4813969360538373286, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    frameDurations:
+    - 0.099999905
+    - 0.10000014
+    - 0.099999905
+    - 0.099999994
+    totalDuration: 0.39999995
+    impactFrameIndex: -1
+    loop: 0
+  deathClip:
+    clipName: Death
+    frames:
+    - {fileID: 2571568909810530750, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: -6254625523817878937, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 2338658788473255960, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    - {fileID: 2419202116708453657, guid: 7e1a12126a57beb48bfbd7063e09f9c9, type: 3}
+    frameDurations:
+    - 0.099999905
+    - 0.099999905
+    - 0.099999905
+    - 0.6
+    totalDuration: 0.89999974
+    impactFrameIndex: -1
+    loop: 0

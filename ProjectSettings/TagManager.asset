@@ -2,7 +2,7 @@
 %TAG !u! tag:unity3d.com,2011:
 --- !u!78 &1
 TagManager:
-  serializedVersion: 2
+  serializedVersion: 3
   tags: []
   layers:
   - Default
@@ -41,3 +41,21 @@ TagManager:
   - name: Default
     uniqueID: 0
     locked: 0
+  - name: Ground
+    uniqueID: 2024493761
+    locked: 0
+  - name: Zones
+    uniqueID: 1601857389
+    locked: 0
+  - name: Shadows
+    uniqueID: 1205848513
+    locked: 0
+  - name: World
+    uniqueID: 391991650
+    locked: 0
+  - name: VFX
+    uniqueID: 1999992730
+    locked: 0
+  m_RenderingLayers:
+  - Default
+  m_MigratedRenderPipelines: []
