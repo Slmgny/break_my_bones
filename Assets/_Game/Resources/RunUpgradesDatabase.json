@@ -1,0 +1,268 @@
+{
+  "upgrades": [
+    {
+      "id": "bone_swarm",
+      "name": "Bone Swarm",
+      "category": "Tactical",
+      "rarity": "Common",
+      "tags": ["Swarm"],
+      "targetUnitId": "",
+      "condition": "At least 3 allied skeletons are near the skeleton.",
+      "effect": "+20% attack speed.",
+      "cost": ""
+    },
+    {
+      "id": "castle_shadow",
+      "name": "Castle Shadow",
+      "category": "Tactical",
+      "rarity": "Common",
+      "tags": ["Vanguard"],
+      "targetUnitId": "",
+      "condition": "The skeleton is in the enemy half of the battlefield (castle side).",
+      "effect": "+15% movement speed and 15% reduced damage taken.",
+      "cost": ""
+    },
+    {
+      "id": "shot_from_the_shadows",
+      "name": "Shot from the Shadows",
+      "category": "Tactical",
+      "rarity": "Common",
+      "tags": ["Arcane"],
+      "targetUnitId": "",
+      "condition": "No enemy guards are within close range of the unit.",
+      "effect": "+25% damage.",
+      "cost": ""
+    },
+    {
+      "id": "last_breath_fury",
+      "name": "Last Breath Fury",
+      "category": "Tactical",
+      "rarity": "Rare",
+      "tags": ["Sacrifice", "Swarm"],
+      "targetUnitId": "",
+      "condition": "When an allied skeleton dies nearby.",
+      "effect": "Nearby allied skeletons gain +30% attack speed and +20% movement speed for 3 seconds (duration refreshes on new deaths).",
+      "cost": ""
+    },
+    {
+      "id": "siege_pressure",
+      "name": "Siege Pressure",
+      "category": "Tactical",
+      "rarity": "Rare",
+      "tags": ["Vanguard", "Arcane"],
+      "targetUnitId": "",
+      "condition": "At least 3 skeletons are attacking the same target (guard, barricade, or castle) simultaneously.",
+      "effect": "That target takes +30% increased damage from all sources.",
+      "cost": ""
+    },
+    {
+      "id": "rhythm_of_slaughter",
+      "name": "Rhythm of Slaughter",
+      "category": "Tactical",
+      "rarity": "Epic",
+      "tags": ["Sacrifice", "Swarm"],
+      "targetUnitId": "",
+      "condition": "At least 4 units (ally or enemy) have died on the battlefield within the last 4 seconds.",
+      "effect": "The entire army enters a \"Frenzy\" state, gaining +35% damage, +30% attack speed, and 20% reduced summon cooldown (persists as long as deaths continue).",
+      "cost": ""
+    },
+    {
+      "id": "mass_excavation",
+      "name": "Mass Excavation",
+      "category": "UnitSpecialization",
+      "rarity": "Common",
+      "tags": ["Swarm"],
+      "targetUnitId": "skeleton_base",
+      "condition": "",
+      "effect": "Base Skeletons gain +20% movement speed, and every 3rd summon spawns 1 extra Base Skeleton for free.",
+      "cost": ""
+    },
+    {
+      "id": "siege_shield",
+      "name": "Siege Shield",
+      "category": "UnitSpecialization",
+      "rarity": "Common",
+      "tags": ["Vanguard"],
+      "targetUnitId": "skeleton_armored",
+      "condition": "",
+      "effect": "Armored Skeletons take 30% less damage from arrows and magic attacks, and deal +35% bonus damage to barricades and the enemy castle.",
+      "cost": ""
+    },
+    {
+      "id": "barbed_bone_arrow",
+      "name": "Barbed Bone Arrow",
+      "category": "UnitSpecialization",
+      "rarity": "Common",
+      "tags": ["Arcane"],
+      "targetUnitId": "skeleton_archer",
+      "condition": "",
+      "effect": "Skeleton Archers gain +20% attack range, and their arrows slow hit enemies by 25% for 2 seconds.",
+      "cost": ""
+    },
+    {
+      "id": "reaping_cleave",
+      "name": "Reaping Cleave",
+      "category": "UnitSpecialization",
+      "rarity": "Rare",
+      "tags": ["Vanguard", "Sacrifice"],
+      "targetUnitId": "skeleton_greatsword",
+      "condition": "",
+      "effect": "Greatsword Skeleton attacks cleave other enemies in a small arc in front of them for 60% splash damage; killing an enemy restores 15% of their max health.",
+      "cost": ""
+    },
+    {
+      "id": "cursed_splinter",
+      "name": "Cursed Splinter",
+      "category": "UnitSpecialization",
+      "rarity": "Rare",
+      "tags": ["Sacrifice", "Swarm"],
+      "targetUnitId": "skeleton_base",
+      "condition": "",
+      "effect": "When a Base Skeleton dies, it weakens its killer for 4 seconds (that enemy takes +25% increased damage from all sources and deals 15% less damage).",
+      "cost": ""
+    },
+    {
+      "id": "dark_commander",
+      "name": "Dark Commander",
+      "category": "UnitSpecialization",
+      "rarity": "Epic",
+      "tags": ["Arcane", "Swarm"],
+      "targetUnitId": "skeleton_necromancer",
+      "condition": "",
+      "effect": "When the Necromancer uses its summon ability, it raises +1 extra skeleton and grants a +25% attack speed aura to all nearby allied skeletons.",
+      "cost": ""
+    },
+    {
+      "id": "fragile_tide",
+      "name": "Fragile Tide",
+      "category": "Pact",
+      "rarity": "Common",
+      "tags": ["Swarm", "Sacrifice"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "All unit summon cooldowns are reduced by 30%.",
+      "cost": "All skeletons lose 25% max health."
+    },
+    {
+      "id": "heavy_bones",
+      "name": "Heavy Bones",
+      "category": "Pact",
+      "rarity": "Common",
+      "tags": ["Vanguard"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "Melee skeletons gain +45% max health and +25% damage.",
+      "cost": "Their movement speed is reduced by 20%."
+    },
+    {
+      "id": "glass_bow",
+      "name": "Glass Bow",
+      "category": "Pact",
+      "rarity": "Common",
+      "tags": ["Arcane"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "Ranged units gain +40% attack speed and +20% range.",
+      "cost": "They take 50% more damage from melee attacks."
+    },
+    {
+      "id": "rotting_fury",
+      "name": "Rotting Fury",
+      "category": "Pact",
+      "rarity": "Rare",
+      "tags": ["Sacrifice", "Vanguard"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "All skeletons gain +50% damage and +25% movement speed.",
+      "cost": "Every skeleton on the field loses 4% of its max health per second."
+    },
+    {
+      "id": "blood_debt",
+      "name": "Blood Debt",
+      "category": "Pact",
+      "rarity": "Rare",
+      "tags": ["Swarm", "Arcane"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "Summoning a unit has a 40% chance to spawn 1 additional copy of the same unit for free.",
+      "cost": "All unit summon cooldowns are increased by 25%."
+    },
+    {
+      "id": "bloody_siege",
+      "name": "Bloody Siege",
+      "category": "Pact",
+      "rarity": "Epic",
+      "tags": ["Sacrifice", "Swarm"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "All skeletons gain +65% damage, +30% attack speed, and +20% movement speed.",
+      "cost": "Enemy guards also gain +40% damage and +20% attack speed."
+    },
+    {
+      "id": "bone_shrapnel",
+      "name": "Bone Shrapnel",
+      "category": "Unique",
+      "rarity": "None",
+      "tags": ["Sacrifice", "Swarm"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "When skeletons die, they explode, dealing area damage equal to 40% of their max health to nearby enemies and barricades; enemies killed by this explosion trigger a smaller secondary shrapnel blast.",
+      "cost": ""
+    },
+    {
+      "id": "call_of_betrayal",
+      "name": "Call of Betrayal",
+      "category": "Unique",
+      "rarity": "None",
+      "tags": ["Sacrifice", "Vanguard"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "Slain enemy guards have a 35% chance to immediately rise as skeletons fighting for your side; if the slain guard is a heavy class (Guard_Knight, Guard_Templar, Guard_Axeman), it rises directly as an Armored or Greatsword Skeleton.",
+      "cost": ""
+    },
+    {
+      "id": "grave_flood",
+      "name": "Grave Flood",
+      "category": "Unique",
+      "rarity": "None",
+      "tags": ["Swarm"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "Every 5th unit summon launches a free wave of 4 extra-fast Skeletons charging toward the castle from the backline and grants all allied units on the field +30% attack speed for 3 seconds.",
+      "cost": ""
+    },
+    {
+      "id": "bone_behemoth",
+      "name": "Bone Behemoth",
+      "category": "Unique",
+      "rarity": "None",
+      "tags": ["Vanguard", "Sacrifice"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "When an allied skeleton dies, the nearest surviving melee skeleton absorbs its bone essence, healing for 15% of its max health, growing visually larger, and permanently gaining +12% max health and +12% damage (stacks up to 5 times per unit).",
+      "cost": ""
+    },
+    {
+      "id": "soul_chain",
+      "name": "Soul Chain",
+      "category": "Unique",
+      "rarity": "None",
+      "tags": ["Arcane"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "Arrows and spells from ranged units bounce from their primary target to up to 2 nearby enemies for 60% damage; all hit enemies are cursed for 3 seconds, taking damage over time and becoming unable to be healed by enemy Priests (Guard_Priest).",
+      "cost": ""
+    },
+    {
+      "id": "cursed_ground",
+      "name": "Cursed Ground",
+      "category": "Unique",
+      "rarity": "None",
+      "tags": ["Arcane", "Vanguard"],
+      "targetUnitId": "",
+      "condition": "",
+      "effect": "Every slain enemy guard leaves behind a dark aura on the ground for 6 seconds; enemies inside are slowed by 25% and take damage over time, while allied skeletons inside continuously regenerate health and gain +25% attack speed.",
+      "cost": ""
+    }
+  ]
+}

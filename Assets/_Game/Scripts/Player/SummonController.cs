@@ -33,7 +33,7 @@ namespace BreakMyBones
         private void Update()
         {
             var run = GameRunManager.Instance;
-            if (run == null || run.State != GameRunState.Playing)
+            if (run == null || run.State != GameRunState.Playing || run.IsUpgradeDraftOpen)
             {
                 SetCursorVisible(false);
                 return;

@@ -175,12 +175,18 @@ namespace BreakMyBones
 
         public const int SkeletonCardCount = 5;
         public int SelectedCardIndex { get; private set; } = 0;
+        public bool IsUpgradeDraftOpen { get; private set; }
+
+        private readonly Queue<int> _pendingDraftTiers = new Queue<int>();
+        private Coroutine _draftDelayCoroutine;
 
         public event Action<GameRunState> StateChanged;
         public event Action EnergyChanged;
         public event Action<int> SelectedCardChanged;
         public event Action<CurrencyKind, int> PickupBanked;
         public event Action<string, Color> MilestoneBannerRequested;
+        public event Action<int, bool, List<RunUpgradeDefinition>> UpgradeDraftOpened;
+        public event Action UpgradeDraftClosed;
 
         private void Awake()
         {
@@ -234,6 +240,9 @@ namespace BreakMyBones
                 false,
                 64,
                 256);
+
+            if (RunUpgradeManager.Instance == null && GetComponent<RunUpgradeManager>() == null)
+                gameObject.AddComponent<RunUpgradeManager>();
         }
 
         private void Start()
@@ -376,6 +385,8 @@ namespace BreakMyBones
 
         public void EnterTitleState()
         {
+            CancelUpgradeDraftFlow();
+            RunUpgradeManager.Instance?.ResetRunUpgrades();
             Time.timeScale = 1f;
             SummonCooldownRemaining = 0f;
             SummonCooldownDuration = 0f;
@@ -387,6 +398,8 @@ namespace BreakMyBones
 
         public void StartNewRound()
         {
+            CancelUpgradeDraftFlow();
+            RunUpgradeManager.Instance?.ResetRunUpgrades();
             Time.timeScale = 1f;
             PrepareBattlefield();
 
@@ -435,6 +448,8 @@ namespace BreakMyBones
 
         public void ResetAllProgressAndReturnToTitle()
         {
+            CancelUpgradeDraftFlow();
+            RunUpgradeManager.Instance?.ResetRunUpgrades();
             Time.timeScale = 1f;
             UpgradeTreeManager.Instance?.ResetAllProgress();
             LastRoundSummary = default;
@@ -470,8 +485,8 @@ namespace BreakMyBones
             }
             else if (State == GameRunState.Paused)
             {
-                Time.timeScale = 1f;
-                TacticalCameraController.Instance?.SetInputLocked(false);
+                Time.timeScale = IsUpgradeDraftOpen ? 0.10f : 1f;
+                TacticalCameraController.Instance?.SetInputLocked(IsUpgradeDraftOpen);
                 SetState(GameRunState.Playing);
             }
         }
@@ -1280,6 +1295,85 @@ namespace BreakMyBones
             MilestoneBannerRequested?.Invoke(
                 $"TIER {clearedTierNumber} RAZED! +{soulOrbsRewarded} SOULS • +{refillPct}% ENERGY • {nextTitle}{bestTag}",
                 (castle != null && castle.IsBossTier) ? GamePalette.SoulViolet : GamePalette.AmberGold);
+
+            if (!sandboxMode)
+            {
+                _pendingDraftTiers.Enqueue(clearedTierNumber);
+                if (!IsUpgradeDraftOpen && _draftDelayCoroutine == null)
+                {
+                    _draftDelayCoroutine = StartCoroutine(OpenUpgradeDraftAfterDelay(0.60f));
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator OpenUpgradeDraftAfterDelay(float delaySeconds)
+        {
+            yield return new WaitForSecondsRealtime(delaySeconds);
+            _draftDelayCoroutine = null;
+            if (State == GameRunState.Playing && !IsUpgradeDraftOpen)
+                TryOpenNextUpgradeDraft();
+        }
+
+        private void TryOpenNextUpgradeDraft()
+        {
+            while (_pendingDraftTiers.Count > 0)
+            {
+                int clearedTier = _pendingDraftTiers.Dequeue();
+                var mgr = RunUpgradeManager.Instance;
+                if (mgr == null) continue;
+
+                var offer = mgr.RollUpgradeOffer(clearedTier, 3);
+                if (offer == null || offer.Count == 0) continue;
+
+                bool isBoss = clearedTier > 0 && (clearedTier % 5 == 0);
+                IsUpgradeDraftOpen = true;
+                Time.timeScale = 0.10f;
+                TacticalCameraController.Instance?.SetInputLocked(true);
+                UpgradeDraftOpened?.Invoke(clearedTier, isBoss, offer);
+                return;
+            }
+
+            IsUpgradeDraftOpen = false;
+            if (State == GameRunState.Playing)
+            {
+                Time.timeScale = 1f;
+                TacticalCameraController.Instance?.SetInputLocked(false);
+            }
+            UpgradeDraftClosed?.Invoke();
+        }
+
+        public void ConfirmRunUpgradeSelection(RunUpgradeDefinition chosen)
+        {
+            if (chosen != null)
+            {
+                RunUpgradeManager.Instance?.SelectUpgrade(chosen);
+                ProceduralSfx.Instance?.PlayUpgrade();
+                MilestoneBannerRequested?.Invoke($"UPGRADE SELECTED: {chosen.name.ToUpperInvariant()}", RunUpgradeManager.GetRarityColor(chosen.rarity, chosen.category));
+            }
+
+            if (_pendingDraftTiers.Count > 0 && State == GameRunState.Playing)
+                TryOpenNextUpgradeDraft();
+            else
+                CancelUpgradeDraftFlow();
+        }
+
+        private void CancelUpgradeDraftFlow()
+        {
+            if (_draftDelayCoroutine != null)
+            {
+                StopCoroutine(_draftDelayCoroutine);
+                _draftDelayCoroutine = null;
+            }
+            _pendingDraftTiers.Clear();
+            bool wasOpen = IsUpgradeDraftOpen;
+            IsUpgradeDraftOpen = false;
+            if (State == GameRunState.Playing)
+            {
+                Time.timeScale = 1f;
+                TacticalCameraController.Instance?.SetInputLocked(false);
+            }
+            if (wasOpen)
+                UpgradeDraftClosed?.Invoke();
         }
 
         public void EnsureDefaultRosterCurves()
@@ -1569,6 +1663,8 @@ namespace BreakMyBones
 
         private void ConcludeRound(bool castleDestroyed)
         {
+            CancelUpgradeDraftFlow();
+            Time.timeScale = 1f;
             // Bank any uncollected pickups still lying on the courtyard so the player never loses earned drops!
             for (int i = _activePickups.Count - 1; i >= 0; i--)
             {

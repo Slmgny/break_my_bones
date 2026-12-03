@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -29,6 +30,18 @@ namespace BreakMyBones
         private GameObject _pauseScreen;
         private GameObject _victoryScreen;
         private GameObject _resetConfirmModal;
+        private GameObject _upgradeDraftModal;
+
+        // Run Upgrades Draft & Active Viewer
+        private TextMeshProUGUI _draftTitleText;
+        private TextMeshProUGUI _draftSubtitleText;
+        private readonly List<DraftCardWidget> _draftCards = new List<DraftCardWidget>();
+        private UnityEngine.UI.Button _hudUpgradesToggleBtn;
+        private TextMeshProUGUI _hudUpgradesToggleLabel;
+        private GameObject _hudUpgradesDrawer;
+        private TextMeshProUGUI _hudUpgradesListText;
+        private TextMeshProUGUI _pauseUpgradesHeaderText;
+        private TextMeshProUGUI _pauseUpgradesListText;
 
         // Title animation
         private TextMeshProUGUI _titlePromptPulse;
@@ -117,6 +130,21 @@ namespace BreakMyBones
             public float BaseY;
         }
 
+        private class DraftCardWidget
+        {
+            public RunUpgradeDefinition BoundDef;
+            public GameObject Root;
+            public UnityEngine.UI.Image OuterBorder;
+            public UnityEngine.UI.Image HeaderBg;
+            public TextMeshProUGUI CategoryRarityText;
+            public TextMeshProUGUI NameText;
+            public TextMeshProUGUI TagsText;
+            public TextMeshProUGUI MetaText;
+            public TextMeshProUGUI EffectText;
+            public TextMeshProUGUI CostText;
+            public UnityEngine.UI.Button Button;
+        }
+
         private void Awake()
         {
             Instance = this;
@@ -133,6 +161,8 @@ namespace BreakMyBones
                 GameRunManager.Instance.SelectedCardChanged += OnSelectedCardChanged;
                 GameRunManager.Instance.PickupBanked += OnPickupBanked;
                 GameRunManager.Instance.MilestoneBannerRequested += ShowMilestoneBanner;
+                GameRunManager.Instance.UpgradeDraftOpened += OnUpgradeDraftOpened;
+                GameRunManager.Instance.UpgradeDraftClosed += OnUpgradeDraftClosed;
             }
 
             if (CastleController.Instance != null)
@@ -145,9 +175,15 @@ namespace BreakMyBones
                 UpgradeTreeManager.Instance.CurrencyOrTreeChanged += RefreshAllCurrencyAndTreeViews;
             }
 
+            if (RunUpgradeManager.Instance != null)
+            {
+                RunUpgradeManager.Instance.ActiveUpgradesChanged += RefreshRunUpgradesViews;
+            }
+
             RefreshAllCurrencyAndTreeViews();
             RefreshHudValues();
             RefreshSummonCardBar();
+            RefreshRunUpgradesViews();
             if (GameRunManager.Instance != null)
                 ApplyScreenVisibility(GameRunManager.Instance.State, instant: true);
         }
@@ -223,6 +259,9 @@ namespace BreakMyBones
             _skillTreeScreen.SetActive(state == GameRunState.SkillTree);
             _victoryScreen.SetActive(state == GameRunState.Victory);
             if (_resetConfirmModal != null) _resetConfirmModal.SetActive(false);
+            if (state != GameRunState.Playing && _hudUpgradesDrawer != null) _hudUpgradesDrawer.SetActive(false);
+            if (state != GameRunState.Playing && state != GameRunState.Paused && _upgradeDraftModal != null) _upgradeDraftModal.SetActive(false);
+            if (state == GameRunState.Paused) RefreshRunUpgradesViews();
 
             if (state == GameRunState.Playing)
             {
@@ -385,6 +424,7 @@ namespace BreakMyBones
             BuildPauseScreen(rootRect);
             BuildVictoryScreen(rootRect);
             BuildResetConfirmModal(rootRect);
+            BuildUpgradeDraftModal(rootRect);
 
             // Topmost transition fade overlay
             var fadeGo = CreatePanel("ScreenTransitionOverlay", rootRect, GamePalette.AbyssBg, stretchFull: true);
@@ -514,6 +554,28 @@ namespace BreakMyBones
             _energyFill.raycastTarget = false;
 
             _energyText = CreateText("EnergyValueLabel", energyPanel, "ENERGY: 80 / 80", 17f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.15f), new Vector2(390f, 24f));
+
+            // 2b. Compact Run Upgrades Toggle & Drawer below EnergyHudPanel
+            _hudUpgradesToggleBtn = CreateStyledButton("HudUpgradesToggleBtn", rt, "UPGRADES (0)", new Vector2(0f, 0f), new Vector2(184f, 32f), GamePalette.PanelDark, GamePalette.AmberGold, GamePalette.AmberGold, 13.5f);
+            var upgBtnRt = _hudUpgradesToggleBtn.transform.parent.GetComponent<RectTransform>();
+            upgBtnRt.anchorMin = upgBtnRt.anchorMax = new Vector2(0f, 1f);
+            upgBtnRt.pivot = new Vector2(0f, 1f);
+            upgBtnRt.anchoredPosition = new Vector2(28f, -142f);
+            _hudUpgradesToggleLabel = _hudUpgradesToggleBtn.GetComponentInChildren<TextMeshProUGUI>();
+            _hudUpgradesToggleBtn.onClick.AddListener(() =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                if (_hudUpgradesDrawer != null)
+                    _hudUpgradesDrawer.SetActive(!_hudUpgradesDrawer.activeSelf);
+            });
+            upgBtnRt.gameObject.SetActive(false);
+
+            var drawerRt = CreateAnchoredCard("HudUpgradesDrawer", rt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -180f), new Vector2(380f, 440f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.96f), GamePalette.AmberGold);
+            _hudUpgradesDrawer = drawerRt.gameObject;
+            CreateText("DrawerTitle", drawerRt, "ACTIVE RUN UPGRADES", 15f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.945f), new Vector2(350f, 26f));
+            _hudUpgradesListText = CreateText("DrawerList", drawerRt, "", 13.5f, GamePalette.BoneIvory, FontStyles.Normal, new Vector2(0.5f, 0.46f), new Vector2(348f, 376f));
+            _hudUpgradesListText.alignment = TextAlignmentOptions.TopLeft;
+            _hudUpgradesDrawer.SetActive(false);
 
             // 3. TOP-RIGHT: Currency Badges + Tactical Camera / Retreat / Pause Buttons
             var rightPanel = CreateAnchoredCard("RightHudPanel", rt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -24f), new Vector2(430f, 108f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
@@ -1133,7 +1195,7 @@ namespace BreakMyBones
             _pauseScreen = CreatePanel("PauseScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.80f), stretchFull: true);
             var root = _pauseScreen.GetComponent<RectTransform>();
 
-            var card = CreateCard("PauseCard", root, new Vector2(0.5f, 0.5f), new Vector2(560f, 600f), GamePalette.PanelDark, GamePalette.PanelBorder);
+            var card = CreateAnchoredCard("PauseCard", root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-215f, 0f), new Vector2(540f, 600f), GamePalette.PanelDark, GamePalette.PanelBorder);
             CreateText("PauseTitle", card, "GAME PAUSED", 34f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.89f), new Vector2(480f, 48f));
 
             // Audio Sliders
@@ -1167,6 +1229,183 @@ namespace BreakMyBones
                 ProceduralSfx.Instance?.PlayUiClick();
                 OpenResetConfirmModal();
             });
+
+            var upgPanel = CreateAnchoredCard("PauseUpgradesCard", root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(280f, 0f), new Vector2(400f, 600f), GamePalette.PanelDark, GamePalette.AmberGold);
+            _pauseUpgradesHeaderText = CreateText("PauseUpgTitle", upgPanel, "ACTIVE RUN UPGRADES (0)", 19f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.93f), new Vector2(368f, 34f));
+            _pauseUpgradesListText = CreateText("PauseUpgList", upgPanel, "", 14f, GamePalette.BoneIvory, FontStyles.Normal, new Vector2(0.5f, 0.455f), new Vector2(364f, 510f));
+            _pauseUpgradesListText.alignment = TextAlignmentOptions.TopLeft;
+        }
+
+        private void BuildUpgradeDraftModal(RectTransform parent)
+        {
+            _draftCards.Clear();
+            _upgradeDraftModal = CreatePanel("UpgradeDraftModal", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.54f), stretchFull: true);
+            var root = _upgradeDraftModal.GetComponent<RectTransform>();
+
+            _draftTitleText = CreateText("DraftTitle", root, "TIER CLEARED — CHOOSE AN UPGRADE", 34f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.83f), new Vector2(1180f, 48f));
+            _draftSubtitleText = CreateText("DraftSubtitle", root, "Active for this run only (10% Slow Motion while drafting)", 17f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.775f), new Vector2(960f, 30f));
+
+            float[] cardX = { -425f, 0f, 425f };
+            for (int i = 0; i < 3; i++)
+            {
+                var cardRt = CreateAnchoredCard($"DraftCard_{i}", root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cardX[i], -32f), new Vector2(395f, 470f),
+                    GamePalette.WithAlpha(GamePalette.PanelDark, 0.96f), GamePalette.PanelBorder);
+                var borderImg = cardRt.GetComponent<UnityEngine.UI.Image>();
+
+                var headerRt = CreateAnchoredCard("HeaderStrip", cardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(370f, 34f),
+                    GamePalette.PanelMid, GamePalette.PanelBorder);
+                var headerBg = headerRt.Find("Surface")?.GetComponent<UnityEngine.UI.Image>();
+                var catText = CreateText("CatRarity", headerRt, "TACTICAL • COMMON", 13.5f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(356f, 26f));
+                catText.textWrappingMode = TextWrappingModes.NoWrap;
+
+                var nameText = CreateText("CardName", cardRt, "Upgrade Name", 24f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.82f), new Vector2(360f, 36f));
+                var tagsText = CreateText("CardTags", cardRt, "[Swarm]", 13.5f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.745f), new Vector2(360f, 24f));
+                var metaText = CreateText("CardMeta", cardRt, "", 14f, GamePalette.AmberGold, FontStyles.Italic, new Vector2(0.5f, 0.64f), new Vector2(356f, 52f));
+                metaText.alignment = TextAlignmentOptions.Top;
+
+                var effectText = CreateText("CardEffect", cardRt, "", 16.5f, GamePalette.TextPrimary, FontStyles.Normal, new Vector2(0.5f, 0.42f), new Vector2(354f, 148f));
+                effectText.alignment = TextAlignmentOptions.Top;
+
+                var costText = CreateText("CardCost", cardRt, "", 14.5f, GamePalette.BloodCrimson, FontStyles.Bold, new Vector2(0.5f, 0.21f), new Vector2(354f, 56f));
+                costText.alignment = TextAlignmentOptions.Top;
+
+                var pickBtn = CreateStyledButton("SelectCardBtn", cardRt, "CHOOSE", new Vector2(0f, -196f), new Vector2(220f, 44f),
+                    GamePalette.PanelMid, GamePalette.AmberGold, GamePalette.BoneIvory, 17f);
+
+                int captured = i;
+                pickBtn.onClick.AddListener(() => OnDraftCardClicked(captured));
+
+                _draftCards.Add(new DraftCardWidget
+                {
+                    Root = cardRt.gameObject,
+                    OuterBorder = borderImg,
+                    HeaderBg = headerBg,
+                    CategoryRarityText = catText,
+                    NameText = nameText,
+                    TagsText = tagsText,
+                    MetaText = metaText,
+                    EffectText = effectText,
+                    CostText = costText,
+                    Button = pickBtn
+                });
+            }
+
+            _upgradeDraftModal.SetActive(false);
+        }
+
+        private void OnUpgradeDraftOpened(int clearedTierNumber, bool isBossUnique, List<RunUpgradeDefinition> offer)
+        {
+            if (_upgradeDraftModal == null) return;
+            if (_hudUpgradesDrawer != null) _hudUpgradesDrawer.SetActive(false);
+            if (_milestoneBannerGroup != null)
+            {
+                if (_bannerCoroutine != null) { StopCoroutine(_bannerCoroutine); _bannerCoroutine = null; }
+                _milestoneBannerGroup.gameObject.SetActive(false);
+            }
+
+            _draftTitleText.text = isBossUnique
+                ? $"BOSS TIER {clearedTierNumber} RAZED — CHOOSE A UNIQUE BLESSING"
+                : $"TIER {clearedTierNumber} CLEARED — CHOOSE AN UPGRADE";
+            _draftTitleText.color = isBossUnique ? GamePalette.AmberGold : GamePalette.NecroCyan;
+            _draftSubtitleText.text = isBossUnique
+                ? "Boss Milestone Special • Persists for this run only (10% Slow Motion)"
+                : "Persists for this run only • Unpicked cards stay in pool (10% Slow Motion)";
+
+            for (int i = 0; i < _draftCards.Count; i++)
+            {
+                var w = _draftCards[i];
+                if (offer == null || i >= offer.Count)
+                {
+                    w.BoundDef = null;
+                    w.Root.SetActive(false);
+                    continue;
+                }
+
+                var def = offer[i];
+                w.BoundDef = def;
+                w.Root.SetActive(true);
+
+                Color rCol = RunUpgradeManager.GetRarityColor(def.rarity, def.category);
+                if (w.OuterBorder != null) w.OuterBorder.color = rCol;
+                if (w.HeaderBg != null) w.HeaderBg.color = Color.Lerp(GamePalette.PanelMid, rCol, 0.18f);
+
+                string rarityLabel = string.Equals(def.category, "Unique", StringComparison.OrdinalIgnoreCase)
+                    ? "UNIQUE BLESSING"
+                    : $"{def.DisplayCategory}  •  {def.rarity.ToUpperInvariant()}";
+                w.CategoryRarityText.text = rarityLabel;
+                w.CategoryRarityText.color = rCol;
+
+                w.NameText.text = def.name;
+                w.NameText.color = rCol;
+
+                w.TagsText.text = (def.tags != null && def.tags.Length > 0)
+                    ? $"[{string.Join("]  [", def.tags)}]"
+                    : "";
+
+                if (!string.IsNullOrEmpty(def.targetUnitId))
+                    w.MetaText.text = $"Target: {def.DisplayTargetUnit}";
+                else if (!string.IsNullOrEmpty(def.condition))
+                    w.MetaText.text = $"Condition: {def.condition}";
+                else
+                    w.MetaText.text = isBossUnique ? "Special Boss Milestone Power" : (string.Equals(def.category, "Pact", StringComparison.OrdinalIgnoreCase) ? "Double-Edged Blood Pact" : "");
+
+                w.EffectText.text = def.effect;
+                w.CostText.text = string.IsNullOrEmpty(def.cost) ? "" : $"COST: {def.cost}";
+            }
+
+            _upgradeDraftModal.SetActive(true);
+        }
+
+        private void OnUpgradeDraftClosed()
+        {
+            if (_upgradeDraftModal != null)
+                _upgradeDraftModal.SetActive(false);
+        }
+
+        private void OnDraftCardClicked(int idx)
+        {
+            if (idx < 0 || idx >= _draftCards.Count) return;
+            var def = _draftCards[idx].BoundDef;
+            if (def == null) return;
+            GameRunManager.Instance?.ConfirmRunUpgradeSelection(def);
+        }
+
+        private void RefreshRunUpgradesViews()
+        {
+            var mgr = RunUpgradeManager.Instance;
+            int count = mgr != null ? mgr.ActiveUpgradeCount : 0;
+
+            if (_hudUpgradesToggleBtn != null)
+            {
+                var btnRoot = _hudUpgradesToggleBtn.transform.parent.gameObject;
+                btnRoot.SetActive(count > 0);
+                if (_hudUpgradesToggleLabel != null)
+                    _hudUpgradesToggleLabel.text = $"UPGRADES ({count})";
+            }
+
+            var sb = new System.Text.StringBuilder();
+            if (mgr == null || count == 0)
+            {
+                sb.Append("<color=#9AA7BD>No run upgrades selected yet.\nClear Castle Tiers to draft upgrades.</color>");
+            }
+            else
+            {
+                var list = mgr.ActiveUpgrades;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var u = list[i];
+                    string hex = ColorUtility.ToHtmlStringRGB(RunUpgradeManager.GetRarityColor(u.rarity, u.category));
+                    sb.AppendLine($"<b><color=#{hex}>• {u.name}</color></b> <color=#9AA7BD>({u.DisplayCategory})</color>");
+                    sb.AppendLine($"  {u.effect}");
+                    if (!string.IsNullOrEmpty(u.cost))
+                        sb.AppendLine($"  <color=#E05353>Cost: {u.cost}</color>");
+                }
+            }
+
+            string formatted = sb.ToString();
+            if (_hudUpgradesListText != null) _hudUpgradesListText.text = formatted;
+            if (_pauseUpgradesHeaderText != null) _pauseUpgradesHeaderText.text = $"ACTIVE RUN UPGRADES ({count})";
+            if (_pauseUpgradesListText != null) _pauseUpgradesListText.text = formatted;
         }
 
         private void BuildResetConfirmModal(RectTransform parent)
