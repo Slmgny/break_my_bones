@@ -30,6 +30,66 @@ MonoBehaviour:
   projectileSprite: {fileID: 0}
   projectileSpeed: 14
   projectileArcHeight: 0.45
+  usesGroundTargetedSpell: 0
+  spellAoeRadius: 0
+  spellSlowFactor: 1
+  spellSlowDuration: 0
+  projectileFlightFrames: []
+  primaryImpactEffectFrames: []
+  secondaryImpactEffectFrames: []
+  spellEffectScale: 1
+  isHealer: 0
+  healAmount: 26
+  healRadius: 1.8
+  healClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  healEffectFrames: []
+  canSummonMinions: 0
+  minionSummonCooldown: 6.5
+  minionsPerCast: 2
+  fieldSummonClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  fieldSummonEffectFrames: []
+  enableKiting: 0
+  kitingMinRange: 4.4
+  kitingSpeedMult: 0.88
+  hasRapidAndPiercingModes: 0
+  rapidShotsBeforePierce: 3
+  rapidFireSpeedMult: 1.65
+  piercingDamageMult: 1.45
+  piercingMaxTargets: 6
+  piercingAttackClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  hasMeleeSpecial: 0
+  meleeSpecialCooldown: 9
+  meleeSpecialRadius: 2.15
+  meleeSpecialDamageMult: 2.2
+  meleeSpecialMaxTargets: 6
+  meleeSpecialIs360: 0
+  meleeSpecialClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  meleeSpecialEffectFrames: []
+  meleeSpecialRingColor: {r: 1, g: 0.56, b: 0.16, a: 1}
   boneDropMin: 3
   boneDropMax: 5
   bonusSoulOrbs: 0

@@ -104,6 +104,7 @@ namespace BreakMyBones
 
         [Header("Tiered Flat Arena Progression")]
         public bool useTieredArenaMode = false;
+        public bool sandboxMode = false;
         [Range(0f, 1f)] public float tierClearEnergyRefillRatio = 0.25f;
         public float tierKnockbackRadius = 13.5f;
         public float tierKnockbackStepPerTier = 7.5f;
@@ -245,9 +246,132 @@ namespace BreakMyBones
                 CastleController.Instance.CastleDestroyed += OnCastleDestroyed;
             }
 
+            if (sandboxMode)
+            {
+                EnterSandboxState();
+                return;
+            }
+
             // Populate atmospheric courtyard garrison on the live Title backdrop!
             PrepareBattlefield();
             EnterTitleState();
+        }
+
+        public void EnterSandboxState()
+        {
+            ClearAllActiveEntities();
+            BattleGridManager.Instance?.InitializeArena();
+            BattleGridManager.Instance?.ResetBarricadesAndRebuild();
+            CastleController.Instance?.ResetCastle();
+
+            TacticalCameraController.Instance?.SetTitleDrift(false);
+            TacticalCameraController.Instance?.SetInputLocked(false);
+            BattleGridManager.Instance?.SyncCameraBounds();
+            float startZoom = TacticalCameraController.Instance != null ? TacticalCameraController.Instance.defaultGameplayOrthoSize : 14f;
+            TacticalCameraController.Instance?.SetTargetZoom(startZoom);
+            SetState(GameRunState.Playing);
+        }
+
+        public void SpawnSandboxSkeleton(int cardIndex, Vector2 worldPos, bool applyUpgrades)
+        {
+            var info = GetCardInfo(cardIndex);
+            UnitArchetypeData chosen = info.Archetype != null ? info.Archetype : baseSkeletonArchetype;
+            if (chosen == null) return;
+
+            var upgrades = applyUpgrades ? UpgradeTreeManager.Instance : null;
+            float hpMult = upgrades != null ? upgrades.SkeletonHealthMult : 1f;
+            float dmgMult = upgrades != null ? upgrades.SkeletonDamageMult : 1f;
+            float atkSpdMult = upgrades != null ? upgrades.SkeletonAttackSpeedMult : 1f;
+            float moveMult = upgrades != null ? upgrades.SkeletonMoveSpeedMult : 1f;
+            float armor = cardIndex == 2 ? (upgrades != null ? upgrades.ArmoredCardDamageReduction : 0.25f) : 0f;
+            float bonusRange = cardIndex == 1 && upgrades != null ? upgrades.ArcherCardBonusRange : 0f;
+            int bonusMinions = cardIndex == 4 && upgrades != null ? upgrades.NecromancerBonusMinions : 0;
+
+            if (cardIndex == 1 && upgrades != null) dmgMult *= upgrades.ArcherCardBonusDmgMult;
+            else if (cardIndex == 2 && upgrades != null) hpMult *= upgrades.ArmoredCardBonusHpMult;
+            else if (cardIndex == 3 && upgrades != null) dmgMult *= upgrades.GreatswordCardBonusDmgMult;
+            else if (cardIndex == 4 && upgrades != null) dmgMult *= upgrades.NecromancerCardBonusDmgMult;
+
+            var unit = _unitPool.Get();
+            unit.Died -= OnUnitDied;
+            unit.Died += OnUnitDied;
+            unit.Spawn(chosen, worldPos, hitFlashMaterial, hpMult, dmgMult, atkSpdMult, moveMult, armor,
+                canRebirth: false, playSummonAnim: false, bonusAttackRange: bonusRange, bonusMinionsPerCast: bonusMinions);
+            _activeSkeletons.Add(unit);
+            VfxPoolManager.Instance?.PlaySummonBurst(worldPos, isElite: cardIndex > 0);
+        }
+
+        public void SpawnSandboxGuard(BattleGridManager.GuardArchetype kind, Vector2 worldPos)
+        {
+            SpawnDefenderGuard(kind, worldPos, enablePatrol: false, patrolRadius: 0f);
+            VfxPoolManager.Instance?.PlayImpactSparks(worldPos, GamePalette.AmberGold, 5);
+        }
+
+        public void ClearSandboxEntities(TeamId? onlyTeam = null)
+        {
+            if (onlyTeam == null)
+            {
+                ClearAllActiveEntities();
+                return;
+            }
+
+            if (onlyTeam == TeamId.Skeleton)
+            {
+                for (int i = _activeSkeletons.Count - 1; i >= 0; i--)
+                {
+                    var u = _activeSkeletons[i];
+                    u.Died -= OnUnitDied;
+                    u.PrepareForPoolRelease();
+                    _unitPool.Release(u);
+                }
+                _activeSkeletons.Clear();
+            }
+            else
+            {
+                for (int i = _activeGuards.Count - 1; i >= 0; i--)
+                {
+                    var g = _activeGuards[i];
+                    g.Died -= OnUnitDied;
+                    g.PrepareForPoolRelease();
+                    _unitPool.Release(g);
+                }
+                _activeGuards.Clear();
+            }
+        }
+
+        public void WoundAllSandboxUnits(float targetHealthRatio = 0.5f)
+        {
+            targetHealthRatio = Mathf.Clamp(targetHealthRatio, 0.1f, 0.95f);
+            for (int i = 0; i < _activeGuards.Count; i++)
+            {
+                var g = _activeGuards[i];
+                if (g == null || !g.IsAlive) continue;
+                float targetHp = g.MaxHealth * targetHealthRatio;
+                if (g.CurrentHealth > targetHp)
+                {
+                    float raw = (g.CurrentHealth - targetHp) / Mathf.Max(0.25f, 1f - g.DamageReduction);
+                    g.TakeDamage(raw, g.Position);
+                }
+            }
+            for (int i = 0; i < _activeSkeletons.Count; i++)
+            {
+                var s = _activeSkeletons[i];
+                if (s == null || !s.IsAlive) continue;
+                float targetHp = s.MaxHealth * targetHealthRatio;
+                if (s.CurrentHealth > targetHp)
+                {
+                    float raw = (s.CurrentHealth - targetHp) / Mathf.Max(0.25f, 1f - s.DamageReduction);
+                    s.TakeDamage(raw, s.Position);
+                }
+            }
+        }
+
+        public void SetSandboxCastleEnabled(bool enabled)
+        {
+            if (CastleController.Instance == null) return;
+            CastleController.Instance.gameObject.SetActive(enabled);
+            if (enabled)
+                CastleController.Instance.ResetCastle();
         }
 
         public void EnterTitleState()
@@ -600,12 +724,14 @@ namespace BreakMyBones
             float slowFactor = 1f,
             float slowDuration = 0f,
             Sprite[] impactEffectFrames = null,
-            float impactEffectScale = 1f)
+            float impactEffectScale = 1f,
+            int maxPierceTargets = 1,
+            Color? tint = null)
         {
             if (_projectilePool == null) return;
             var proj = _projectilePool.Get();
             proj.Launch(sprite, ownerTeam, startPos, targetPos, lockedTarget, damage, speed, arcHeight, OnProjectileFinished,
-                flightFrames, aoeRadius, slowFactor, slowDuration, impactEffectFrames, impactEffectScale);
+                flightFrames, aoeRadius, slowFactor, slowDuration, impactEffectFrames, impactEffectScale, maxPierceTargets, tint);
             _activeProjectiles.Add(proj);
         }
 
@@ -686,7 +812,7 @@ namespace BreakMyBones
         private void Update()
         {
             var kb = Keyboard.current;
-            if (kb != null && kb.escapeKey.wasPressedThisFrame)
+            if (!sandboxMode && kb != null && kb.escapeKey.wasPressedThisFrame)
             {
                 if (State == GameRunState.Playing || State == GameRunState.Paused)
                     TogglePause();
@@ -696,6 +822,11 @@ namespace BreakMyBones
                 return;
 
             float dt = Time.deltaTime;
+            if (sandboxMode && dt <= 0.00001f)
+            {
+                RebuildSpatialGrid();
+                return;
+            }
             if (State == GameRunState.Playing)
             {
                 if (SummonCooldownRemaining > 0f)
@@ -738,7 +869,7 @@ namespace BreakMyBones
                     _activeSpellEffects[i].TickEffect(dt);
             }
 
-            if (State == GameRunState.Playing && useTieredArenaMode && CastleController.Instance != null && CastleController.Instance.IsAlive)
+            if (!sandboxMode && State == GameRunState.Playing && useTieredArenaMode && CastleController.Instance != null && CastleController.Instance.IsAlive)
             {
                 if (_castleReserveQueue.Count > 0)
                     TickCastleReserves(dt);
@@ -747,7 +878,7 @@ namespace BreakMyBones
             }
 
             // Check loss / harvest condition during active run: cannot afford even the base skeleton AND zero living skeletons left!
-            if (State == GameRunState.Playing && !CanAffordAnyUnlockedCard() && _activeSkeletons.Count == 0 && CastleController.Instance != null && CastleController.Instance.IsAlive)
+            if (!sandboxMode && State == GameRunState.Playing && !CanAffordAnyUnlockedCard() && _activeSkeletons.Count == 0 && CastleController.Instance != null && CastleController.Instance.IsAlive)
             {
                 _roundEndGraceTimer += dt;
                 if (_roundEndGraceTimer >= 0.85f)
@@ -1090,6 +1221,7 @@ namespace BreakMyBones
             {
                 var g = _activeGuards[i];
                 g.Died -= OnUnitDied;
+                g.PrepareForPoolRelease();
                 _unitPool.Release(g);
             }
             _activeGuards.Clear();
@@ -1515,6 +1647,7 @@ namespace BreakMyBones
             {
                 var u = _activeSkeletons[i];
                 u.Died -= OnUnitDied;
+                u.PrepareForPoolRelease();
                 _unitPool.Release(u);
             }
             _activeSkeletons.Clear();
@@ -1523,6 +1656,7 @@ namespace BreakMyBones
             {
                 var g = _activeGuards[i];
                 g.Died -= OnUnitDied;
+                g.PrepareForPoolRelease();
                 _unitPool.Release(g);
             }
             _activeGuards.Clear();
@@ -1558,6 +1692,7 @@ namespace BreakMyBones
                 _activeGuards.Remove(unit);
                 _roundGuardsSlain++;
             }
+            unit.PrepareForPoolRelease();
             _unitPool.Release(unit);
         }
 
@@ -1570,6 +1705,7 @@ namespace BreakMyBones
 
         private void BankPickupImmediate(ResourcePickup pickup)
         {
+            if (sandboxMode) return;
             if (pickup.Kind == CurrencyKind.Bone)
             {
                 _roundBonesCollected += pickup.Amount;

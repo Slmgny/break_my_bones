@@ -33,6 +33,7 @@ namespace BreakMyBones
         public static bool HideBakedCharacterShadows = true;
 
         public bool IsClipFinished => _clipFinished;
+        public bool IsLooping => _loopCurrent;
         public SpriteRenderer Renderer => _spriteRenderer;
 
         public void SetupVisualHierarchy(Material hitFlashMat, Vector2 visualOffset, float scaleMult)
@@ -56,6 +57,20 @@ namespace BreakMyBones
             _visualPivot.localScale = new Vector3(scaleMult, scaleMult, 1f);
             _mpb ??= new MaterialPropertyBlock();
             _bobPhase = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+            ResetAnimatorState();
+        }
+
+        public void ResetAnimatorState()
+        {
+            _currentClip = null;
+            _onImpactCallback = null;
+            _onCompleteCallback = null;
+            _clipFinished = true;
+            _loopCurrent = false;
+            _frameIndex = 0;
+            _frameTimer = 0f;
+            _impactFiredThisCycle = false;
+            _flashTimer = 0f;
             SetFlash(0f);
         }
 

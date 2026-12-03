@@ -6,10 +6,13 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/_Game/Scenes/MainGame.unity
-    guid: 24466b8bbe444bb49af9e53c68ec3be1
-  - enabled: 1
     path: Assets/_Game/Scenes/ArenaSiege.unity
     guid: 9b39b2a5184009040a9c7021a53f7522
+  - enabled: 1
+    path: Assets/_Game/Scenes/SandboxTest.unity
+    guid: 4c1990d4f9e9a6d45be6da194018884e
+  - enabled: 1
+    path: Assets/_Game/Scenes/MainGame.unity
+    guid: 24466b8bbe444bb49af9e53c68ec3be1
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 2bcd2660ca9b64942af0de543d8d7100, type: 3}

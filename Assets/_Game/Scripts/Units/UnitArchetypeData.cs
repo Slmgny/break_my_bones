@@ -67,6 +67,30 @@ namespace BreakMyBones
         public SpriteClipData fieldSummonClip;
         public Sprite[] fieldSummonEffectFrames;
 
+        [Header("Tactical Kiting (Wizard)")]
+        public bool enableKiting = false;
+        public float kitingMinRange = 4.4f;
+        public float kitingSpeedMult = 0.88f;
+
+        [Header("Rapid & Piercing Archer Modes (Royal Marksman)")]
+        public bool hasRapidAndPiercingModes = false;
+        public int rapidShotsBeforePierce = 3;
+        public float rapidFireSpeedMult = 1.65f;
+        public float piercingDamageMult = 1.45f;
+        public int piercingMaxTargets = 6;
+        public SpriteClipData piercingAttackClip;
+
+        [Header("Melee Special Attack (Axeman Spin / Knight Flaming Sword)")]
+        public bool hasMeleeSpecial = false;
+        public float meleeSpecialCooldown = 6.0f;
+        public float meleeSpecialRadius = 2.2f;
+        public float meleeSpecialDamageMult = 1.5f;
+        public int meleeSpecialMaxTargets = 8;
+        public bool meleeSpecialIs360 = true;
+        public SpriteClipData meleeSpecialClip;
+        public Sprite[] meleeSpecialEffectFrames;
+        public Color meleeSpecialRingColor = new Color(1f, 0.55f, 0.18f, 1f);
+
         [Header("Rewards (Defenders)")]
         public int boneDropMin = 2;
         public int boneDropMax = 3;

@@ -23,10 +23,11 @@ namespace BreakMyBones
     public class UnitAgent : MonoBehaviour, ICombatTarget
     {
         private static int _nextAgentId = 1;
-        private static readonly ICombatTarget[] SharedHitBuffer = new ICombatTarget[8];
-        private static readonly UnitAgent[] SharedAllyBuffer = new UnitAgent[20];
+        private static readonly ICombatTarget[] SharedHitBuffer = new ICombatTarget[12];
+        private static readonly UnitAgent[] SharedAllyBuffer = new UnitAgent[24];
 
         public int AgentId { get; private set; }
+        public int SpawnGeneration { get; private set; }
         public UnitArchetypeData Archetype { get; private set; }
         public UnitState State { get; private set; }
 
@@ -51,6 +52,7 @@ namespace BreakMyBones
         private float _patrolLegTimer;
         private Vector2 _facingDir = Vector2.right;
         private ICombatTarget _currentTarget;
+        private int _currentTargetGeneration;
         private bool _claimedTargetSlot;
         private readonly HashSet<int> _attackersOnMe = new HashSet<int>();
 
@@ -67,6 +69,11 @@ namespace BreakMyBones
         private float _fieldSummonTimer;
         private int _bonusMinionsPerCast;
         private UnitAgent _healTarget;
+        private float _meleeSpecialTimer;
+        private int _archerShotCounter;
+        private bool _nextShotIsPiercing;
+        private float _deathFailSafeTimer;
+        private bool _deathDispatched;
 
         private bool _isBeingKnockedBack;
         private Vector2 _knockbackStartPos;
@@ -122,6 +129,9 @@ namespace BreakMyBones
             int bonusMinionsPerCast = 0)
         {
             Archetype = archetype;
+            AgentId = _nextAgentId++;
+            SpawnGeneration++;
+            State = UnitState.Marching;
             transform.position = worldPos;
             _guardPostOrigin = worldPos;
             _hasPatrolRoute = false;
@@ -142,6 +152,9 @@ namespace BreakMyBones
             _slowTimer = 0f;
             _slowFactor = 1f;
             _fieldSummonTimer = archetype.canSummonMinions ? Mathf.Min(2.2f, archetype.minionSummonCooldown * 0.4f) : 0f;
+            _meleeSpecialTimer = archetype.hasMeleeSpecial ? Mathf.Min(2.4f, archetype.meleeSpecialCooldown * 0.35f) : 0f;
+            _archerShotCounter = 0;
+            _nextShotIsPiercing = false;
             _healTarget = null;
 
             _attackersOnMe.Clear();
@@ -157,6 +170,9 @@ namespace BreakMyBones
             if (_alertIconRenderer != null) _alertIconRenderer.gameObject.SetActive(false);
             _attackComboIndex = 0;
             _isBeingKnockedBack = false;
+            _deathFailSafeTimer = 0f;
+            _deathDispatched = false;
+            _currentTargetGeneration = 0;
 
             // Default facing toward center for skeletons, outward for guards
             _facingDir = archetype.team == TeamId.Skeleton
@@ -245,6 +261,21 @@ namespace BreakMyBones
         {
             if (!gameObject.activeInHierarchy) return;
 
+            if (State == UnitState.Dying)
+            {
+                _deathFailSafeTimer -= dt;
+                _animator.TickAnimator(dt, false);
+                if (_deathFailSafeTimer <= 0f)
+                    FinishDeathAndRelease();
+                return;
+            }
+
+            if (CurrentHealth <= 0f)
+            {
+                EnterDying();
+                return;
+            }
+
             if (_isBeingKnockedBack)
             {
                 _knockbackElapsed += dt;
@@ -253,7 +284,8 @@ namespace BreakMyBones
                 if (t >= 1f)
                 {
                     _isBeingKnockedBack = false;
-                    EnterMarching();
+                    if (State != UnitState.Dying && CurrentHealth > 0f)
+                        EnterMarching();
                 }
                 _animator.TickAnimator(dt, false);
                 return;
@@ -274,6 +306,8 @@ namespace BreakMyBones
             }
             if (_fieldSummonTimer > 0f)
                 _fieldSummonTimer -= dt;
+            if (_meleeSpecialTimer > 0f)
+                _meleeSpecialTimer -= dt;
             TickAlertIcon(dt);
 
             bool movingThisFrame = false;
@@ -350,17 +384,13 @@ namespace BreakMyBones
                     {
                         if (IsRangedUnit)
                         {
-                            ReleaseCurrentTarget();
-                            _currentTarget = castle;
-                            _claimedTargetSlot = false;
+                            SetCurrentTarget(castle, claimedSlot: false);
                             State = UnitState.Engaging;
                             return true;
                         }
                         if (castle.TryClaimAttackerSlot(AgentId))
                         {
-                            ReleaseCurrentTarget();
-                            _currentTarget = castle;
-                            _claimedTargetSlot = true;
+                            SetCurrentTarget(castle, claimedSlot: true);
                             State = UnitState.Engaging;
                             return true;
                         }
@@ -515,7 +545,7 @@ namespace BreakMyBones
 
         private bool TickEngaging(float dt)
         {
-            if (_currentTarget == null || !_currentTarget.IsAlive)
+            if (!IsValidEnemyTarget(_currentTarget))
             {
                 ReleaseCurrentTarget();
                 EnterMarching();
@@ -541,19 +571,15 @@ namespace BreakMyBones
                 {
                     float scanDist = IsRangedUnit ? EffectiveAttackRange : Archetype.attackRange + 0.8f;
                     var closerGuard = BattleGridManager.Instance.SpatialGrid.FindNearestAvailableEnemy(Position, scanDist, TeamId.Defender, requireSlot: !IsRangedUnit);
-                    if (closerGuard != null && !closerGuard.IsStructure)
+                    if (closerGuard != null && !closerGuard.IsStructure && closerGuard.Team != Team)
                     {
                         if (IsRangedUnit)
                         {
-                            ReleaseCurrentTarget();
-                            _currentTarget = closerGuard;
-                            _claimedTargetSlot = false;
+                            SetCurrentTarget(closerGuard, claimedSlot: false);
                         }
                         else if (closerGuard.TryClaimAttackerSlot(AgentId))
                         {
-                            ReleaseCurrentTarget();
-                            _currentTarget = closerGuard;
-                            _claimedTargetSlot = true;
+                            SetCurrentTarget(closerGuard, claimedSlot: true);
                         }
                     }
                 }
@@ -564,11 +590,10 @@ namespace BreakMyBones
                     {
                         float searchRange = _castleDefenseOverrideTimer > 0f ? 0f : EffectiveAggroRange;
                         var priorityAttacker = GameRunManager.Instance?.FindNearestCastleAttacker(Position, searchRange, preferOpenSlot: !IsRangedUnit);
-                        if (priorityAttacker != null)
+                        if (priorityAttacker != null && priorityAttacker.Team != Team)
                         {
-                            ReleaseCurrentTarget();
-                            _currentTarget = priorityAttacker;
-                            _claimedTargetSlot = !IsRangedUnit && priorityAttacker.TryClaimAttackerSlot(AgentId);
+                            bool claimed = !IsRangedUnit && priorityAttacker.TryClaimAttackerSlot(AgentId);
+                            SetCurrentTarget(priorityAttacker, claimed);
                         }
                     }
 
@@ -584,11 +609,9 @@ namespace BreakMyBones
                             if (stillNotCastleAttacker)
                             {
                                 var openSkeleton = BattleGridManager.Instance.SpatialGrid.FindNearestAvailableEnemy(Position, EffectiveAggroRange, TeamId.Skeleton, requireSlot: true);
-                                if (openSkeleton != null && openSkeleton.TryClaimAttackerSlot(AgentId))
+                                if (openSkeleton != null && openSkeleton.Team != Team && openSkeleton.TryClaimAttackerSlot(AgentId))
                                 {
-                                    ReleaseCurrentTarget();
-                                    _currentTarget = openSkeleton;
-                                    _claimedTargetSlot = true;
+                                    SetCurrentTarget(openSkeleton, claimedSlot: true);
                                 }
                             }
                         }
@@ -598,6 +621,13 @@ namespace BreakMyBones
 
             Vector2 toTarget = _currentTarget.Position - Position;
             float edgeDist = toTarget.magnitude - _currentTarget.BodyRadius;
+
+            // Tactical kiting (e.g. Castle Wizard): back away while cast is on cooldown if threat gets too close!
+            if (Archetype.enableKiting && _attackCooldownTimer > 0f && edgeDist < Archetype.kitingMinRange)
+            {
+                if (TryStepKitingAway(_currentTarget.Position, dt))
+                    return true;
+            }
 
             if (edgeDist <= EffectiveAttackRange)
             {
@@ -621,9 +651,9 @@ namespace BreakMyBones
 
         private void TickAttacking(float dt)
         {
-            if (_currentTarget == null || !_currentTarget.IsAlive)
+            if (!IsValidEnemyTarget(_currentTarget))
             {
-                if (_animator.IsClipFinished)
+                if (_animator.IsClipFinished || _animator.IsLooping)
                 {
                     ReleaseCurrentTarget();
                     EnterMarching();
@@ -648,16 +678,15 @@ namespace BreakMyBones
                 transform.position = nextPos;
             }
 
-            if (_animator.IsClipFinished)
+            if (_animator.IsClipFinished || _animator.IsLooping)
             {
                 if (Team == TeamId.Defender && _castleDefenseOverrideTimer > 0f && !(_currentTarget is UnitAgent currUa && currUa.IsAttackingCastle))
                 {
                     var priorityAttacker = GameRunManager.Instance?.FindNearestCastleAttacker(Position, 0f, preferOpenSlot: !IsRangedUnit);
-                    if (priorityAttacker != null)
+                    if (priorityAttacker != null && priorityAttacker.Team != Team)
                     {
-                        ReleaseCurrentTarget();
-                        _currentTarget = priorityAttacker;
-                        _claimedTargetSlot = !IsRangedUnit && priorityAttacker.TryClaimAttackerSlot(AgentId);
+                        bool claimed = !IsRangedUnit && priorityAttacker.TryClaimAttackerSlot(AgentId);
+                        SetCurrentTarget(priorityAttacker, claimed);
                         State = UnitState.Engaging;
                         return;
                     }
@@ -675,6 +704,9 @@ namespace BreakMyBones
                 }
                 else
                 {
+                    // Kiting ranged casters maintain safe distance between spell casts
+                    if (Archetype.enableKiting && TryStepKitingFromNearestThreat(dt))
+                        return;
                     _animator.PlayClip(Archetype.idleClip, loop: true);
                 }
             }
@@ -682,12 +714,14 @@ namespace BreakMyBones
 
         private void EnterMarching()
         {
+            if (State == UnitState.Dying || CurrentHealth <= 0f) return;
             State = UnitState.Marching;
             _animator.PlayClip(Team == TeamId.Skeleton ? (Archetype.walkClip ?? Archetype.idleClip) : Archetype.idleClip, loop: true);
         }
 
         private void EnterAttacking()
         {
+            if (State == UnitState.Dying || CurrentHealth <= 0f) return;
             State = UnitState.Attacking;
             if (_attackCooldownTimer <= 0f)
                 StartAttackSwing();
@@ -697,6 +731,7 @@ namespace BreakMyBones
 
         private void StartAttackSwing()
         {
+            if (!IsAlive) return;
             if (Archetype != null && Archetype.canSummonMinions && _fieldSummonTimer <= 0f &&
                 GameRunManager.Instance != null && GameRunManager.Instance.CanSpawnNecromancerMinion())
             {
@@ -713,6 +748,20 @@ namespace BreakMyBones
                     StartHealCast();
                     return;
                 }
+            }
+
+            // Melee Special Attack (Armored Axeman 360° AoE / Armored Knight high-CD Flaming Sword)
+            if (!IsRangedUnit && Archetype != null && Archetype.hasMeleeSpecial && _meleeSpecialTimer <= 0f)
+            {
+                StartMeleeSpecialSwing();
+                return;
+            }
+
+            // Royal Marksman Rapid-Fire / Piercing Arrow mode toggle
+            if (IsRangedUnit && Archetype != null && Archetype.hasRapidAndPiercingModes)
+            {
+                StartArcherModeShot();
+                return;
             }
 
             if (Archetype.attackClips == null || Archetype.attackClips.Length == 0)
@@ -745,22 +794,30 @@ namespace BreakMyBones
         private UnitAgent FindMostWoundedAllyInRange(float range)
         {
             var grid = BattleGridManager.Instance?.SpatialGrid;
-            if (grid == null) return null;
-
-            int count = grid.QueryAlliesInRadius(AgentId, Position, range, Team, SharedAllyBuffer, SharedAllyBuffer.Length);
             UnitAgent best = null;
             float lowestRatio = 0.92f;
-            for (int i = 0; i < count; i++)
+
+            if (grid != null)
             {
-                var ally = SharedAllyBuffer[i];
-                if (ally == null || !ally.IsAlive) continue;
-                float ratio = ally.CurrentHealth / Mathf.Max(1f, ally.MaxHealth);
-                if (ratio < lowestRatio)
+                int count = grid.QueryAlliesInRadius(AgentId, Position, range, Team, SharedAllyBuffer, SharedAllyBuffer.Length);
+                for (int i = 0; i < count; i++)
                 {
-                    lowestRatio = ratio;
-                    best = ally;
+                    var ally = SharedAllyBuffer[i];
+                    if (ally == null || !ally.IsAlive) continue;
+                    float ratio = ally.CurrentHealth / Mathf.Max(1f, ally.MaxHealth);
+                    if (ratio < lowestRatio)
+                    {
+                        lowestRatio = ratio;
+                        best = ally;
+                    }
                 }
             }
+
+            // Also consider self if wounded
+            float selfRatio = CurrentHealth / Mathf.Max(1f, MaxHealth);
+            if (selfRatio < lowestRatio)
+                best = this;
+
             return best;
         }
 
@@ -805,23 +862,159 @@ namespace BreakMyBones
             Vector2 center = target.Position;
             target.Heal(Archetype.healAmount);
 
+            int fxShown = 0;
+            if (Archetype.healEffectFrames != null && Archetype.healEffectFrames.Length > 0)
+            {
+                GameRunManager.Instance?.SpawnSpellEffect(Archetype.healEffectFrames, center + Vector2.up * 0.2f, fps: 10f, scale: Archetype.spellEffectScale, tint: Color.white);
+                fxShown++;
+            }
+
             if (Archetype.healRadius > 0.25f)
             {
+                VfxPoolManager.Instance?.PlayShockwaveRing(center, Archetype.healRadius * 0.88f, new Color(0.42f, 0.96f, 0.48f, 1f), 0.42f);
+
+                // Heal self too if standing inside the AoE circle
+                if (!ReferenceEquals(target, this) && CurrentHealth < MaxHealth && Vector2.Distance(Position, center) <= Archetype.healRadius)
+                    Heal(Archetype.healAmount);
+
                 var grid = BattleGridManager.Instance?.SpatialGrid;
                 if (grid != null)
                 {
                     int allies = grid.QueryAlliesInRadius(target.AgentId, center, Archetype.healRadius, Team, SharedAllyBuffer, SharedAllyBuffer.Length);
                     for (int i = 0; i < allies; i++)
                     {
-                        if (SharedAllyBuffer[i] != null && SharedAllyBuffer[i].IsAlive && SharedAllyBuffer[i].CurrentHealth < SharedAllyBuffer[i].MaxHealth)
-                            SharedAllyBuffer[i].Heal(Archetype.healAmount * 0.7f);
+                        var ally = SharedAllyBuffer[i];
+                        if (ally != null && ally.IsAlive && ally.CurrentHealth < ally.MaxHealth)
+                        {
+                            ally.Heal(Archetype.healAmount);
+                            if (fxShown < 5 && Archetype.healEffectFrames != null && Archetype.healEffectFrames.Length > 0)
+                            {
+                                GameRunManager.Instance?.SpawnSpellEffect(Archetype.healEffectFrames, ally.Position + Vector2.up * 0.2f, fps: 10f, scale: Archetype.spellEffectScale * 0.9f, tint: Color.white);
+                                fxShown++;
+                            }
+                        }
                     }
                 }
             }
 
-            if (Archetype.healEffectFrames != null && Archetype.healEffectFrames.Length > 0)
-                GameRunManager.Instance?.SpawnSpellEffect(Archetype.healEffectFrames, center + Vector2.up * 0.2f, fps: 10f, scale: Archetype.spellEffectScale, tint: Color.white);
             ProceduralSfx.Instance?.PlayHealChime();
+        }
+
+        private void StartArcherModeShot()
+        {
+            _nextShotIsPiercing = _archerShotCounter >= Mathf.Max(1, Archetype.rapidShotsBeforePierce);
+            SpriteClipData clip;
+            float effectiveAps;
+            if (_nextShotIsPiercing)
+            {
+                _archerShotCounter = 0;
+                clip = (Archetype.piercingAttackClip != null && Archetype.piercingAttackClip.frames != null && Archetype.piercingAttackClip.frames.Length > 0)
+                    ? Archetype.piercingAttackClip
+                    : (Archetype.attackClips != null && Archetype.attackClips.Length > 0 ? Archetype.attackClips[Archetype.attackClips.Length - 1] : null);
+                effectiveAps = AttacksPerSecond * 0.85f;
+            }
+            else
+            {
+                _archerShotCounter++;
+                clip = (Archetype.attackClips != null && Archetype.attackClips.Length > 0) ? Archetype.attackClips[0] : null;
+                effectiveAps = AttacksPerSecond * Mathf.Max(1f, Archetype.rapidFireSpeedMult);
+            }
+
+            float desiredCycle = 1f / Mathf.Max(0.2f, effectiveAps);
+            if (clip == null || clip.frames == null || clip.frames.Length == 0)
+            {
+                PerformRangedShot();
+                _attackCooldownTimer = desiredCycle;
+                return;
+            }
+
+            float baseClipDur = Mathf.Max(0.22f, clip.totalDuration);
+            float animSpeed = Mathf.Clamp(baseClipDur / (desiredCycle * 0.85f), 0.90f, 3.2f);
+            _attackCooldownTimer = Mathf.Max(0.02f, desiredCycle - (baseClipDur / animSpeed));
+            _animator.PlayClip(clip, loop: false, speedMultiplier: animSpeed, onImpact: PerformRangedShot, forceRestart: true);
+        }
+
+        private void StartMeleeSpecialSwing()
+        {
+            _meleeSpecialTimer = Archetype.meleeSpecialCooldown;
+            var clip = Archetype.meleeSpecialClip;
+            float desiredCycle = 1f / Mathf.Max(0.2f, AttacksPerSecond);
+            if (clip == null || clip.frames == null || clip.frames.Length == 0)
+            {
+                PerformMeleeSpecialImpact();
+                _attackCooldownTimer = desiredCycle;
+                return;
+            }
+
+            float baseClipDur = Mathf.Max(0.25f, clip.totalDuration);
+            float animSpeed = Mathf.Clamp(baseClipDur / (desiredCycle * 0.95f), 0.90f, 2.2f);
+            _attackCooldownTimer = Mathf.Max(0.05f, desiredCycle - (baseClipDur / animSpeed));
+            _animator.PlayClip(clip, loop: false, speedMultiplier: animSpeed, onImpact: PerformMeleeSpecialImpact, forceRestart: true);
+        }
+
+        private void PerformMeleeSpecialImpact()
+        {
+            if (!IsAlive || Archetype == null) return;
+
+            TeamId enemyTeam = Team == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
+            float radius = Mathf.Max(1.2f, Archetype.meleeSpecialRadius);
+            int maxHits = Mathf.Clamp(Archetype.meleeSpecialMaxTargets, 1, SharedHitBuffer.Length);
+            float arcCos = Archetype.meleeSpecialIs360 ? -2f : -0.05f;
+            float dmg = AttackDamage * Mathf.Max(1f, Archetype.meleeSpecialDamageMult);
+
+            int hitCount = BattleGridManager.Instance.SpatialGrid.QueryMeleeArc(
+                Position,
+                _facingDir,
+                radius,
+                arcCos,
+                enemyTeam,
+                SharedHitBuffer,
+                maxHits);
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                var victim = SharedHitBuffer[i];
+                if (victim != null && victim.IsAlive)
+                {
+                    victim.TakeDamage(dmg, Position);
+                    GameRunManager.Instance?.RecordDamageDealt(Team, dmg);
+                }
+            }
+
+            Vector2 fxPos = Archetype.meleeSpecialIs360 ? Position : Position + _facingDir.normalized * 0.85f;
+            VfxPoolManager.Instance?.PlayShockwaveRing(fxPos, radius * 0.92f, Archetype.meleeSpecialRingColor, 0.36f);
+            VfxPoolManager.Instance?.PlayImpactSparks(fxPos, Archetype.meleeSpecialRingColor, 10);
+            if (Archetype.meleeSpecialEffectFrames != null && Archetype.meleeSpecialEffectFrames.Length > 0)
+                GameRunManager.Instance?.SpawnSpellEffect(Archetype.meleeSpecialEffectFrames, fxPos + Vector2.up * 0.2f, fps: 12f, scale: 1.45f, tint: Color.white);
+            ProceduralSfx.Instance?.PlayHit(heavy: true);
+        }
+
+        private bool TryStepKitingFromNearestThreat(float dt)
+        {
+            TeamId enemyTeam = Team == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
+            var grid = BattleGridManager.Instance?.SpatialGrid;
+            ICombatTarget threat = grid?.FindNearestAvailableEnemy(Position, Archetype.kitingMinRange, enemyTeam, requireSlot: false);
+            if (threat == null || !threat.IsAlive) return false;
+            return TryStepKitingAway(threat.Position, dt);
+        }
+
+        private bool TryStepKitingAway(Vector2 threatPos, float dt)
+        {
+            Vector2 away = Position - threatPos;
+            float dist = away.magnitude;
+            if (dist >= Archetype.kitingMinRange) return false;
+
+            Vector2 retreatDir = dist > 0.05f ? away / dist : -_facingDir;
+            Vector2 retreatDest = Position + retreatDir * 2.5f;
+            retreatDir = ApplyCastleAvoidance(retreatDir, retreatDest);
+            Vector2 sep = BattleGridManager.Instance.SpatialGrid.ComputeSeparation(AgentId, Position, BodyRadius, Team);
+            Vector2 steer = (retreatDir + sep * 0.55f);
+            if (steer.sqrMagnitude < 0.001f) return false;
+            steer.Normalize();
+
+            MoveAlong(steer, MoveSpeed * Mathf.Max(0.45f, Archetype.kitingSpeedMult), dt);
+            _animator.PlayClip(Archetype.walkClip ?? Archetype.idleClip, loop: true, speedMultiplier: 1.0f);
+            return true;
         }
 
         private void StartFieldMinionSummon()
@@ -879,9 +1072,10 @@ namespace BreakMyBones
         {
             if (!IsAlive || Archetype == null) return;
 
-            ICombatTarget target = _currentTarget;
-            if (target == null || !target.IsAlive)
+            ICombatTarget target = IsValidEnemyTarget(_currentTarget) ? _currentTarget : null;
+            if (target == null)
             {
+                if (_currentTarget != null) ReleaseCurrentTarget();
                 TeamId enemyTeam = Team == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
                 target = BattleGridManager.Instance?.SpatialGrid?.FindNearestAvailableEnemy(Position, EffectiveAttackRange + 1.5f, enemyTeam, requireSlot: false);
                 if (target == null && Team == TeamId.Skeleton && CastleController.Instance != null && CastleController.Instance.IsAlive)
@@ -892,7 +1086,7 @@ namespace BreakMyBones
                 }
             }
 
-            if (target == null || !target.IsAlive) return;
+            if (target == null || !target.IsAlive || target.Team == Team) return;
 
             if (Team == TeamId.Skeleton && ReferenceEquals(target, CastleController.Instance))
                 _recentCastleHitTimer = 3.5f;
@@ -916,6 +1110,9 @@ namespace BreakMyBones
 
                 if (Archetype.spellAoeRadius > 0.1f)
                 {
+                    if (Archetype.spellAoeRadius >= 2.4f)
+                        VfxPoolManager.Instance?.PlayShockwaveRing(strikePos, Archetype.spellAoeRadius * 0.90f, GamePalette.NecroCyan, 0.34f);
+
                     TeamId enemyTeam = Team == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
                     var grid = BattleGridManager.Instance?.SpatialGrid;
                     int hitCount = grid != null
@@ -976,6 +1173,23 @@ namespace BreakMyBones
                     impactEffectScale: Archetype.spellEffectScale);
                 ProceduralSfx.Instance?.PlaySpellCast();
             }
+            else if (Archetype.hasRapidAndPiercingModes && _nextShotIsPiercing)
+            {
+                _nextShotIsPiercing = false;
+                float pierceDmg = AttackDamage * Mathf.Max(1f, Archetype.piercingDamageMult);
+                GameRunManager.Instance?.SpawnProjectile(
+                    Archetype.projectileSprite,
+                    Team,
+                    muzzlePos,
+                    aimPos,
+                    target,
+                    pierceDmg,
+                    Mathf.Max(20f, Archetype.projectileSpeed * 1.25f),
+                    0.06f,
+                    maxPierceTargets: Mathf.Max(2, Archetype.piercingMaxTargets),
+                    tint: GamePalette.AmberGold);
+                ProceduralSfx.Instance?.PlayBowShoot();
+            }
             else
             {
                 GameRunManager.Instance?.SpawnProjectile(
@@ -1013,7 +1227,7 @@ namespace BreakMyBones
                 maxHits);
 
             // Also ensure locked structure (Castle / Barricade) gets hit if right in front of us
-            if (hitCount == 0 && _currentTarget != null && _currentTarget.IsAlive)
+            if (hitCount == 0 && IsValidEnemyTarget(_currentTarget))
             {
                 float d = Vector2.Distance(Position, _currentTarget.Position) - _currentTarget.BodyRadius;
                 if (d <= reach + 0.15f)
@@ -1026,7 +1240,7 @@ namespace BreakMyBones
             for (int i = 0; i < hitCount; i++)
             {
                 var victim = SharedHitBuffer[i];
-                if (victim != null && victim.IsAlive)
+                if (victim != null && victim.IsAlive && victim.Team != Team)
                 {
                     float dmg = i == 0 ? AttackDamage : AttackDamage * 0.75f;
                     victim.TakeDamage(dmg, Position);
@@ -1092,11 +1306,9 @@ namespace BreakMyBones
                 }
             }
 
-            if (candidate != null)
+            if (candidate != null && candidate.Team != Team)
             {
-                ReleaseCurrentTarget();
-                _currentTarget = candidate;
-                _claimedTargetSlot = claimed;
+                SetCurrentTarget(candidate, claimed);
 
                 if (triggerAlert && Team == TeamId.Defender)
                 {
@@ -1140,17 +1352,16 @@ namespace BreakMyBones
 
         public void ReceiveAllyAlert(ICombatTarget threat)
         {
-            if (!IsAlive || Team != TeamId.Defender || threat == null || !threat.IsAlive) return;
+            if (!IsAlive || Team != TeamId.Defender || threat == null || !threat.IsAlive || threat.Team == Team) return;
             if (State == UnitState.Engaging || State == UnitState.Attacking || State == UnitState.Dying) return;
             if (Vector2.Distance(Position, _guardPostOrigin) > EffectiveLeashRange * 0.92f) return;
 
             // Prefer closest enemy within our own vision if one is nearer, otherwise rally to the called threat
             var localTarget = BattleGridManager.Instance?.SpatialGrid?.FindNearestAvailableEnemy(Position, EffectiveAggroRange, TeamId.Skeleton, requireSlot: true);
-            ICombatTarget chosen = localTarget ?? threat;
+            ICombatTarget chosen = (localTarget != null && localTarget.Team != Team) ? localTarget : threat;
 
-            ReleaseCurrentTarget();
-            _currentTarget = chosen;
-            _claimedTargetSlot = chosen.TryClaimAttackerSlot(AgentId);
+            bool claimed = !IsRangedUnit && chosen.TryClaimAttackerSlot(AgentId);
+            SetCurrentTarget(chosen, claimed);
             State = UnitState.Engaging;
 
             TriggerSpotAlert(chosen, propagateToAllies: false);
@@ -1167,14 +1378,30 @@ namespace BreakMyBones
                 ShowAlertExclamation();
             }
 
-            if (priorityThreat == null || !priorityThreat.IsAlive) return;
-            if (_currentTarget is UnitAgent ua && ua.IsAttackingCastle) return;
-            if (State == UnitState.Attacking && !_animator.IsClipFinished) return;
+            if (priorityThreat == null || !priorityThreat.IsAlive || priorityThreat.Team == Team) return;
+            if (_currentTarget is UnitAgent ua && IsValidEnemyTarget(ua) && ua.IsAttackingCastle) return;
+            if (State == UnitState.Attacking && !_animator.IsClipFinished && !_animator.IsLooping) return;
 
-            ReleaseCurrentTarget();
-            _currentTarget = priorityThreat;
-            _claimedTargetSlot = !IsRangedUnit && priorityThreat.TryClaimAttackerSlot(AgentId);
+            bool claimed = !IsRangedUnit && priorityThreat.TryClaimAttackerSlot(AgentId);
+            SetCurrentTarget(priorityThreat, claimed);
             State = UnitState.Engaging;
+        }
+
+        private void SetCurrentTarget(ICombatTarget target, bool claimedSlot)
+        {
+            ReleaseCurrentTarget();
+            _currentTarget = target;
+            _claimedTargetSlot = claimedSlot;
+            _currentTargetGeneration = target is UnitAgent ua ? ua.SpawnGeneration : 0;
+        }
+
+        private bool IsValidEnemyTarget(ICombatTarget target)
+        {
+            if (target == null || !target.IsAlive || target.Team == Team)
+                return false;
+            if (target is UnitAgent ua && ReferenceEquals(target, _currentTarget))
+                return ua.SpawnGeneration == _currentTargetGeneration;
+            return true;
         }
 
         private void ReleaseCurrentTarget()
@@ -1185,6 +1412,7 @@ namespace BreakMyBones
                 if (_claimedTargetSlot)
                     _currentTarget.ReleaseAttackerSlot(AgentId);
                 _currentTarget = null;
+                _currentTargetGeneration = 0;
                 _claimedTargetSlot = false;
             }
         }
@@ -1360,7 +1588,10 @@ namespace BreakMyBones
 
         private void EnterDying()
         {
+            if (State == UnitState.Dying) return;
             State = UnitState.Dying;
+            _isBeingKnockedBack = false;
+            _deathFailSafeTimer = 1.6f;
             ReleaseCurrentTarget();
             _attackersOnMe.Clear();
             _recentCastleHitTimer = 0f;
@@ -1393,7 +1624,26 @@ namespace BreakMyBones
 
         private void FinishDeathAndRelease()
         {
+            if (_deathDispatched) return;
+            _deathDispatched = true;
             Died?.Invoke(this);
+        }
+
+        public void PrepareForPoolRelease()
+        {
+            _isBeingKnockedBack = false;
+            _deathFailSafeTimer = 0f;
+            _deathDispatched = false;
+            ReleaseCurrentTarget();
+            _attackersOnMe.Clear();
+            _healTarget = null;
+            _recentCastleHitTimer = 0f;
+            _castleDefenseOverrideTimer = 0f;
+            _alertIconTimer = 0f;
+            _animator?.ResetAnimatorState();
+            if (_hpBarRoot != null) _hpBarRoot.gameObject.SetActive(false);
+            if (_alertIconRenderer != null) _alertIconRenderer.gameObject.SetActive(false);
+            State = UnitState.Marching;
         }
 
         private void BuildWorldHealthBar()

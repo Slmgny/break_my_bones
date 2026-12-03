@@ -3,6 +3,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace BreakMyBones
@@ -420,7 +421,15 @@ namespace BreakMyBones
                 GameRunManager.Instance?.OpenSkillTreeFromTitle();
             });
 
-            var resetBtn = CreateStyledButton("TitleResetProgressBtn", centerCard, "RESET PROGRESS", new Vector2(0f, -196f), new Vector2(240f, 44f), GamePalette.BloodDark, GamePalette.BloodCrimson, GamePalette.BoneIvory, 16f);
+            var sandboxBtn = CreateStyledButton("TitleSandboxTestBtn", centerCard, "SANDBOX TEST", new Vector2(-132f, -196f), new Vector2(240f, 44f), GamePalette.PanelMid, GamePalette.AmberGold, GamePalette.AmberGold, 16f);
+            sandboxBtn.onClick.AddListener(() =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                Time.timeScale = 1f;
+                SceneManager.LoadScene("SandboxTest");
+            });
+
+            var resetBtn = CreateStyledButton("TitleResetProgressBtn", centerCard, "RESET PROGRESS", new Vector2(132f, -196f), new Vector2(240f, 44f), GamePalette.BloodDark, GamePalette.BloodCrimson, GamePalette.BoneIvory, 16f);
             resetBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();

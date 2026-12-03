@@ -60,6 +60,60 @@ MonoBehaviour:
     impactFrameIndex: -1
     loop: 0
   fieldSummonEffectFrames: []
+  enableKiting: 0
+  kitingMinRange: 4.4
+  kitingSpeedMult: 0.88
+  hasRapidAndPiercingModes: 1
+  rapidShotsBeforePierce: 3
+  rapidFireSpeedMult: 1.65
+  piercingDamageMult: 1.45
+  piercingMaxTargets: 6
+  piercingAttackClip:
+    clipName: Attack02
+    frames:
+    - {fileID: 5234170062672613265, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: -1233589441937492084, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: 1328258538443383804, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: 4800097698718979812, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: -9140360020632235464, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: -3513660648273271494, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: 2965385579122813057, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: 4912528821177339990, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: -13565436630369698, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: -6853966859266197356, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: -800544267351099527, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    - {fileID: -2489294205222767536, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
+    frameDurations:
+    - 0.10000014
+    - 0.099999905
+    - 0.099999905
+    - 0.10000014
+    - 0.099999905
+    - 0.10000014
+    - 0.099999905
+    - 0.099999905
+    - 0.10000014
+    - 0.099999905
+    - 0.10000014
+    - 0.09000003
+    totalDuration: 1.1900002
+    impactFrameIndex: 6
+    loop: 0
+  hasMeleeSpecial: 0
+  meleeSpecialCooldown: 6
+  meleeSpecialRadius: 2.2
+  meleeSpecialDamageMult: 1.5
+  meleeSpecialMaxTargets: 8
+  meleeSpecialIs360: 1
+  meleeSpecialClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  meleeSpecialEffectFrames: []
+  meleeSpecialRingColor: {r: 1, g: 0.55, b: 0.18, a: 1}
   boneDropMin: 5
   boneDropMax: 8
   bonusSoulOrbs: 0
@@ -138,36 +192,6 @@ MonoBehaviour:
     - 0.09000003
     totalDuration: 0.8900001
     impactFrameIndex: 5
-    loop: 0
-  - clipName: Attack02
-    frames:
-    - {fileID: 5234170062672613265, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: -1233589441937492084, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: 1328258538443383804, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: 4800097698718979812, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: -9140360020632235464, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: -3513660648273271494, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: 2965385579122813057, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: 4912528821177339990, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: -13565436630369698, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: -6853966859266197356, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: -800544267351099527, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    - {fileID: -2489294205222767536, guid: 1ed4057c524913c4a9e601393efcbdfb, type: 3}
-    frameDurations:
-    - 0.10000014
-    - 0.099999905
-    - 0.099999905
-    - 0.10000014
-    - 0.099999905
-    - 0.10000014
-    - 0.099999905
-    - 0.099999905
-    - 0.10000014
-    - 0.099999905
-    - 0.10000014
-    - 0.09000003
-    totalDuration: 1.1900002
-    impactFrameIndex: 6
     loop: 0
   hurtClip:
     clipName: Hurt

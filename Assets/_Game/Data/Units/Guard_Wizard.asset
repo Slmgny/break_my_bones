@@ -31,7 +31,7 @@ MonoBehaviour:
   projectileSpeed: 12.5
   projectileArcHeight: 0.25
   usesGroundTargetedSpell: 0
-  spellAoeRadius: 1.85
+  spellAoeRadius: 3.1
   spellSlowFactor: 0.7
   spellSlowDuration: 2
   projectileFlightFrames:
@@ -54,7 +54,7 @@ MonoBehaviour:
   - {fileID: 1903616558579766026, guid: 53b829976b1cc0d46a156e20529c66cb, type: 3}
   - {fileID: 3126338369460581135, guid: 53b829976b1cc0d46a156e20529c66cb, type: 3}
   - {fileID: -6674667507946797785, guid: 53b829976b1cc0d46a156e20529c66cb, type: 3}
-  spellEffectScale: 1.35
+  spellEffectScale: 1.95
   isHealer: 0
   healAmount: 26
   healRadius: 1.8
@@ -77,6 +77,36 @@ MonoBehaviour:
     impactFrameIndex: -1
     loop: 0
   fieldSummonEffectFrames: []
+  enableKiting: 1
+  kitingMinRange: 4.4
+  kitingSpeedMult: 0.88
+  hasRapidAndPiercingModes: 0
+  rapidShotsBeforePierce: 3
+  rapidFireSpeedMult: 1.65
+  piercingDamageMult: 1.45
+  piercingMaxTargets: 6
+  piercingAttackClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  hasMeleeSpecial: 0
+  meleeSpecialCooldown: 6
+  meleeSpecialRadius: 2.2
+  meleeSpecialDamageMult: 1.5
+  meleeSpecialMaxTargets: 8
+  meleeSpecialIs360: 1
+  meleeSpecialClip:
+    clipName: 
+    frames: []
+    frameDurations: []
+    totalDuration: 0
+    impactFrameIndex: -1
+    loop: 0
+  meleeSpecialEffectFrames: []
+  meleeSpecialRingColor: {r: 1, g: 0.55, b: 0.18, a: 1}
   boneDropMin: 5
   boneDropMax: 7
   bonusSoulOrbs: 0

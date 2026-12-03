@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace BreakMyBones
@@ -10,6 +11,7 @@ namespace BreakMyBones
     public class ProjectileAgent : MonoBehaviour
     {
         private static readonly ICombatTarget[] SharedAoeBuffer = new ICombatTarget[16];
+        private readonly HashSet<int> _piercedIds = new HashSet<int>();
 
         private SpriteRenderer _renderer;
         private TeamId _ownerTeam;
@@ -17,6 +19,7 @@ namespace BreakMyBones
         private Vector2 _targetPos;
         private Vector2 _prevVisualPos;
         private ICombatTarget _lockedTarget;
+        private int _lockedTargetGeneration;
         private float _damage;
         private float _arcHeight;
         private float _duration;
@@ -24,6 +27,9 @@ namespace BreakMyBones
         private float _aoeRadius;
         private float _slowFactor;
         private float _slowDuration;
+        private int _maxPierceTargets = 1;
+        private int _piercedCount;
+        private bool _piercedCastle;
         private Sprite[] _flightFrames;
         private Sprite[] _impactEffectFrames;
         private float _impactEffectScale = 1f;
@@ -54,18 +60,24 @@ namespace BreakMyBones
             float slowFactor = 1f,
             float slowDuration = 0f,
             Sprite[] impactEffectFrames = null,
-            float impactEffectScale = 1f)
+            float impactEffectScale = 1f,
+            int maxPierceTargets = 1,
+            Color? tint = null)
         {
             _ownerTeam = ownerTeam;
             _startPos = startPos;
-            _targetPos = targetPos;
             _prevVisualPos = startPos;
             _lockedTarget = lockedTarget;
+            _lockedTargetGeneration = lockedTarget is UnitAgent lua ? lua.SpawnGeneration : 0;
             _damage = damage;
             _arcHeight = Mathf.Max(0f, arcHeight);
             _aoeRadius = Mathf.Max(0f, aoeRadius);
             _slowFactor = Mathf.Clamp(slowFactor, 0.25f, 1f);
             _slowDuration = Mathf.Max(0f, slowDuration);
+            _maxPierceTargets = Mathf.Max(1, maxPierceTargets);
+            _piercedCount = 0;
+            _piercedCastle = false;
+            _piercedIds.Clear();
             _flightFrames = flightFrames;
             _impactEffectFrames = impactEffectFrames;
             _impactEffectScale = Mathf.Max(0.35f, impactEffectScale);
@@ -73,19 +85,34 @@ namespace BreakMyBones
             _elapsed = 0f;
             _active = true;
 
-            float dist = Vector2.Distance(startPos, targetPos);
+            if (_maxPierceTargets > 1)
+            {
+                Vector2 dir = (targetPos - startPos);
+                float baseDist = dir.magnitude;
+                Vector2 normDir = baseDist > 0.001f ? dir / baseDist : Vector2.right;
+                float pierceDist = Mathf.Max(baseDist + 4.0f, 11.5f);
+                _targetPos = startPos + normDir * pierceDist;
+                _lockedTarget = null; // Straight-line piercing trajectory
+            }
+            else
+            {
+                _targetPos = targetPos;
+            }
+
+            float dist = Vector2.Distance(startPos, _targetPos);
             _duration = Mathf.Clamp(dist / Mathf.Max(2f, speed), 0.08f, 1.35f);
 
             if (_renderer != null)
             {
                 Sprite initSprite = (_flightFrames != null && _flightFrames.Length > 0) ? _flightFrames[0] : sprite;
                 _renderer.sprite = initSprite != null ? initSprite : RuntimeSpriteFactory.BoneSprite;
-                _renderer.color = Color.white;
-                _renderer.transform.localScale = Vector3.one * (_flightFrames != null && _flightFrames.Length > 0 ? 1.0f : 0.92f);
+                _renderer.color = tint ?? Color.white;
+                float s = _maxPierceTargets > 1 ? 1.18f : (_flightFrames != null && _flightFrames.Length > 0 ? 1.0f : 0.92f);
+                _renderer.transform.localScale = Vector3.one * s;
             }
 
             transform.position = new Vector3(startPos.x, startPos.y, 0f);
-            Vector2 initDir = targetPos - startPos;
+            Vector2 initDir = _targetPos - startPos;
             if (initDir.sqrMagnitude > 0.0001f)
             {
                 float angle = Mathf.Atan2(initDir.y, initDir.x) * Mathf.Rad2Deg;
@@ -93,12 +120,25 @@ namespace BreakMyBones
             }
         }
 
+        private bool IsValidLockedTarget()
+        {
+            if (_lockedTarget == null || !_lockedTarget.IsAlive || _lockedTarget.Team == _ownerTeam)
+                return false;
+            if (_lockedTarget is UnitAgent ua)
+                return ua.SpawnGeneration == _lockedTargetGeneration;
+            return true;
+        }
+
         public void TickProjectile(float dt)
         {
             if (!_active) return;
 
-            // Softly track living target so moving units do not trivially dodge every arrow
-            if (_lockedTarget != null && _lockedTarget.IsAlive)
+            // Softly track living enemy target; drop immediately if target died or was recycled in ObjectPool
+            if (_lockedTarget != null && !IsValidLockedTarget())
+            {
+                _lockedTarget = null;
+            }
+            if (_lockedTarget != null)
             {
                 Vector2 aim = _lockedTarget.Position + Vector2.up * (_lockedTarget.IsStructure ? 0.55f : 0.35f);
                 _targetPos = Vector2.Lerp(_targetPos, aim, Mathf.Clamp01(dt * 12f));
@@ -142,8 +182,47 @@ namespace BreakMyBones
                 }
             }
 
+            // Piercing line projectile: skewer every new enemy along the flight path up to _maxPierceTargets!
+            if (_maxPierceTargets > 1)
+            {
+                TeamId enemyTeam = _ownerTeam == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
+                var grid = BattleGridManager.Instance?.SpatialGrid;
+                if (grid != null)
+                {
+                    int hits = grid.QueryMeleeArc(groundPos, Vector2.right, 0.62f, -2f, enemyTeam, SharedAoeBuffer, SharedAoeBuffer.Length);
+                    for (int i = 0; i < hits && _piercedCount < _maxPierceTargets; i++)
+                    {
+                        var victim = SharedAoeBuffer[i];
+                        if (victim == null || !victim.IsAlive) continue;
+                        if (victim is UnitAgent ua)
+                        {
+                            if (!_piercedIds.Add(ua.AgentId)) continue;
+                            ua.TakeDamage(_damage, _startPos);
+                            GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
+                            VfxPoolManager.Instance?.PlayImpactSparks(ua.Position, GamePalette.AmberGold, 4);
+                            _piercedCount++;
+                        }
+                    }
+                }
+                if (!_piercedCastle && _ownerTeam == TeamId.Skeleton && CastleController.Instance != null && CastleController.Instance.IsAlive)
+                {
+                    if (Vector2.Distance(groundPos, CastleController.Instance.Position) <= CastleController.Instance.BodyRadius + 0.45f)
+                    {
+                        _piercedCastle = true;
+                        CastleController.Instance.TakeDamage(_damage, _startPos);
+                        GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
+                        _piercedCount++;
+                    }
+                }
+                if (_piercedCount >= _maxPierceTargets || t >= 1f)
+                {
+                    ImpactAndFinish(groundPos, hitTarget: null);
+                }
+                return;
+            }
+
             // Early impact if close to locked target in second half of flight
-            if (t >= 0.40f && _lockedTarget != null && _lockedTarget.IsAlive)
+            if (t >= 0.40f && IsValidLockedTarget())
             {
                 float hitRad = _lockedTarget.BodyRadius + 0.25f;
                 if (Vector2.Distance(groundPos, _lockedTarget.Position) <= hitRad)
@@ -162,7 +241,7 @@ namespace BreakMyBones
 
         private ICombatTarget ResolveImpactTarget(Vector2 pos)
         {
-            if (_lockedTarget != null && _lockedTarget.IsAlive)
+            if (IsValidLockedTarget())
             {
                 float maxMissDist = _lockedTarget.BodyRadius + 1.15f;
                 if (Vector2.Distance(pos, _lockedTarget.Position) <= maxMissDist)
@@ -199,6 +278,9 @@ namespace BreakMyBones
 
             if (_aoeRadius > 0.1f)
             {
+                if (_aoeRadius >= 2.4f)
+                    VfxPoolManager.Instance?.PlayShockwaveRing(impactPos, _aoeRadius * 0.90f, GamePalette.AmberGold, 0.34f);
+
                 TeamId enemyTeam = _ownerTeam == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
                 var grid = BattleGridManager.Instance?.SpatialGrid;
                 int hits = grid != null
@@ -228,14 +310,14 @@ namespace BreakMyBones
                     }
                 }
             }
-            else if (hitTarget != null && hitTarget.IsAlive)
+            else if (hitTarget != null && hitTarget.IsAlive && hitTarget.Team != _ownerTeam)
             {
                 hitTarget.TakeDamage(_damage, _startPos);
                 GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
                 if (_slowDuration > 0f && hitTarget is UnitAgent ua)
                     ua.ApplySlow(_slowFactor, _slowDuration);
             }
-            else
+            else if (_maxPierceTargets <= 1)
             {
                 VfxPoolManager.Instance?.PlayImpactSparks(impactPos, GamePalette.TextSecondary, 3);
             }
