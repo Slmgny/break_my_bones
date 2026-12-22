@@ -212,7 +212,6 @@ namespace BreakMyBones
             if (_facingDir.sqrMagnitude < 0.01f) _facingDir = Vector2.right;
 
             _animator.SetupVisualHierarchy(hitFlashMat, archetype.visualLocalOffset, archetype.scaleMultiplier);
-            _animator.SetTeamTint(archetype.team);
             _animator.SetFacing(_facingDir.x, archetype.scaleMultiplier);
 
             if (_hpFillRenderer != null)

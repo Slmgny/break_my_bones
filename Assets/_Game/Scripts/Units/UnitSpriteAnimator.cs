@@ -81,15 +81,6 @@ namespace BreakMyBones
             _visualPivot.localScale = new Vector3(sign * scaleMult, scaleMult, 1f);
         }
 
-        public void SetTeamTint(TeamId team)
-        {
-            if (_spriteRenderer == null) return;
-            // Preserve the original pixel art: subtle cool attackers / warm defenders.
-            _spriteRenderer.color = team == TeamId.Skeleton
-                ? new Color(0.78f, 1f, 0.94f, 1f)
-                : new Color(1f, 0.83f, 0.77f, 1f);
-        }
-
         public void TriggerHitFlash(float duration = 0.09f)
         {
             _flashTimer = duration;

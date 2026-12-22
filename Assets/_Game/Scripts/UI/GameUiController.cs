@@ -436,47 +436,32 @@ namespace BreakMyBones
 
         private void BuildTitleScreen(RectTransform parent)
         {
-            _titleScreen = CreatePanel("TitleScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.66f), stretchFull: true);
+            _titleScreen = CreatePanel("TitleScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.52f), stretchFull: true);
             var root = _titleScreen.GetComponent<RectTransform>();
 
-            var centerCard = CreateCard("TitleHeroCard", root, new Vector2(0.5f, 0.54f), new Vector2(970f, 620f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.96f), GamePalette.AmberGold);
+            var centerCard = CreateCard("TitleHeroCard", root, new Vector2(0.5f, 0.54f), new Vector2(880f, 520f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.90f), GamePalette.PanelBorder);
 
-            var crest = new GameObject("NecromancerCrest", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-            var crestRt = crest.GetComponent<RectTransform>();
-            crestRt.SetParent(centerCard, false);
-            crestRt.anchorMin = crestRt.anchorMax = new Vector2(0.5f, 0.87f);
-            crestRt.sizeDelta = new Vector2(100f, 100f);
-            crestRt.anchoredPosition = Vector2.zero;
-            var crestImage = crest.GetComponent<UnityEngine.UI.Image>();
-            crestImage.sprite = RuntimeSpriteFactory.NecromancerCrest;
-            crestImage.preserveAspect = true;
-            crestImage.raycastTarget = false;
-
-            AddTitleTrim(centerCard, "LeftCrestTrim", new Vector2(0.32f, 0.87f), new Vector2(190f, 3f));
-            AddTitleTrim(centerCard, "RightCrestTrim", new Vector2(0.68f, 0.87f), new Vector2(190f, 3f));
-            AddTitleTrim(centerCard, "TitleDivider", new Vector2(0.5f, 0.56f), new Vector2(700f, 2f));
-
-            CreateText("GenreCaption", centerCard, "REVERSE TOWER DEFENSE  •  NECROMANCER ROGUELITE", 18f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.74f), new Vector2(860f, 34f));
-            CreateText("MainTitle", centerCard, "BREAK MY BONES", 70f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.645f), new Vector2(920f, 84f));
+            CreateText("GenreCaption", centerCard, "REVERSE TOWER DEFENSE  •  NECROMANCER ROGUELITE", 18f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.86f), new Vector2(780f, 34f));
+            CreateText("MainTitle", centerCard, "BREAK MY BONES", 64f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.70f), new Vector2(820f, 86f));
             CreateText("SubDesc", centerCard,
                 "Summon your skeletal horde from the outer perimeter, smash through chokepoints and guards, and raze the Main Castle.\nEvery fallen siege fuels a deadlier army.",
-                20f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.455f), new Vector2(850f, 84f));
+                20f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.50f), new Vector2(760f, 78f));
 
-            var startBtn = CreateStyledButton("StartSiegeButton", centerCard, "START SIEGE", new Vector2(-165f, -132f), new Vector2(304f, 70f), GamePalette.NecroCyanDim, GamePalette.NecroCyan, GamePalette.TextPrimary, 24f);
+            var startBtn = CreateStyledButton("StartSiegeButton", centerCard, "START SIEGE", new Vector2(-155f, -110f), new Vector2(280f, 64f), GamePalette.NecroCyanDim, GamePalette.NecroCyan, GamePalette.TextPrimary, 24f);
             startBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.StartNewRound();
             });
 
-            var treeBtn = CreateStyledButton("OpenTreeFromTitleBtn", centerCard, "SKILL TREE", new Vector2(165f, -132f), new Vector2(304f, 70f), GamePalette.SoulVioletDim, GamePalette.SoulViolet, GamePalette.BoneIvory, 22f);
+            var treeBtn = CreateStyledButton("OpenTreeFromTitleBtn", centerCard, "SKILL TREE", new Vector2(155f, -110f), new Vector2(280f, 64f), GamePalette.SoulVioletDim, GamePalette.SoulViolet, GamePalette.BoneIvory, 22f);
             treeBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.OpenSkillTreeFromTitle();
             });
 
-            var sandboxBtn = CreateStyledButton("TitleSandboxTestBtn", centerCard, "SANDBOX TEST", new Vector2(-148f, -222f), new Vector2(264f, 46f), GamePalette.PanelMid, GamePalette.AmberGold, GamePalette.AmberGold, 16f);
+            var sandboxBtn = CreateStyledButton("TitleSandboxTestBtn", centerCard, "SANDBOX TEST", new Vector2(-132f, -196f), new Vector2(240f, 44f), GamePalette.PanelMid, GamePalette.AmberGold, GamePalette.AmberGold, 16f);
             sandboxBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
@@ -484,7 +469,7 @@ namespace BreakMyBones
                 SceneManager.LoadScene("SandboxTest");
             });
 
-            var resetBtn = CreateStyledButton("TitleResetProgressBtn", centerCard, "RESET PROGRESS", new Vector2(148f, -222f), new Vector2(264f, 46f), GamePalette.BloodDark, GamePalette.BloodCrimson, GamePalette.BoneIvory, 16f);
+            var resetBtn = CreateStyledButton("TitleResetProgressBtn", centerCard, "RESET PROGRESS", new Vector2(132f, -196f), new Vector2(240f, 44f), GamePalette.BloodDark, GamePalette.BloodCrimson, GamePalette.BoneIvory, 16f);
             resetBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
@@ -494,17 +479,6 @@ namespace BreakMyBones
             var promptPill = CreateAnchoredCard("BottomPromptPill", root, new Vector2(0.5f, 0.10f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1180f, 44f), GamePalette.WithAlpha(GamePalette.AbyssBg, 0.88f), GamePalette.PanelBorder);
             _titlePromptPulse = CreateText("BottomPrompt", promptPill, "LEFT CLICK / HOLD: SUMMON HORDE   •   SCROLL WHEEL: ZOOM IN / OUT   •   RIGHT DRAG / WASD: PAN CAMERA",
                 16f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(1140f, 32f));
-        }
-
-        private static void AddTitleTrim(RectTransform parent, string name, Vector2 anchor, Vector2 size)
-        {
-            var go = CreatePanel(name, parent, GamePalette.WithAlpha(GamePalette.AmberGold, 0.68f), false);
-            var rect = go.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = anchor;
-            rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = Vector2.zero;
-            rect.sizeDelta = size;
-            go.GetComponent<UnityEngine.UI.Image>().raycastTarget = false;
         }
 
         private void BuildHudScreen(RectTransform parent)
@@ -871,7 +845,7 @@ namespace BreakMyBones
                     : (unlocked ? GamePalette.PanelBorder : GamePalette.WithAlpha(GamePalette.PanelBorder, 0.42f));
                 w.InnerFill.color = !unlocked
                     ? GamePalette.WithAlpha(GamePalette.AbyssBg, 0.92f)
-                    : (selected ? Color.Lerp(GamePalette.PanelMid, info.AccentColor, 0.17f) : GamePalette.PanelDark);
+                    : (selected ? GamePalette.PanelMid : GamePalette.PanelDark);
 
                 w.HotkeyLabel.color = selected ? info.AccentColor : (unlocked ? GamePalette.BoneIvory : GamePalette.TextMuted);
                 w.NameLabel.color = unlocked ? (selected ? Color.white : GamePalette.BoneIvory) : GamePalette.TextMuted;
