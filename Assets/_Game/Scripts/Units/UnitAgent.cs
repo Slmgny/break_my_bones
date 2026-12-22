@@ -34,9 +34,17 @@ namespace BreakMyBones
         // Runtime scaled stats
         public float MaxHealth { get; private set; }
         public float CurrentHealth { get; private set; }
-        public float AttackDamage { get; private set; }
-        public float AttacksPerSecond { get; private set; }
-        public float MoveSpeed { get; private set; }
+        private float _runDamage, _runAttackSpeed, _runMoveSpeed;
+        private bool _boneSwarm, _castleShadow, _shadowShot;
+        private float _tacticalScanTimer, _lastBreathUntil;
+        private bool HasLastBreath => Team == TeamId.Skeleton && _lastBreathUntil > Time.time;
+        private bool InFrenzy => Team == TeamId.Skeleton && RunUpgradeManager.Instance != null &&
+            RunUpgradeManager.Instance.IsFrenzyActive;
+
+        public float AttackDamage => _runDamage * (_shadowShot ? 1.25f : 1f) * (InFrenzy ? 1.35f : 1f);
+        public float AttacksPerSecond => _runAttackSpeed * (_boneSwarm ? 1.20f : 1f) *
+            (HasLastBreath ? 1.30f : 1f) * (InFrenzy ? 1.30f : 1f);
+        public float MoveSpeed => _runMoveSpeed * (_castleShadow ? 1.15f : 1f) * (HasLastBreath ? 1.20f : 1f);
         public float DamageReduction { get; private set; }
         public bool HasRebirthAvailable { get; private set; }
         private float _bonusAttackRange;
@@ -145,13 +153,13 @@ namespace BreakMyBones
 
             MaxHealth = archetype.maxHealth * hpMult;
             CurrentHealth = MaxHealth;
-            AttackDamage = archetype.attackDamage * dmgMult;
-            AttacksPerSecond = archetype.attacksPerSecond * atkSpdMult;
-            MoveSpeed = archetype.moveSpeed * moveSpdMult;
             _baseMaxHealth = MaxHealth;
-            _baseDamage = AttackDamage;
-            _baseAttackSpeed = AttacksPerSecond;
-            _baseMoveSpeed = MoveSpeed;
+            _baseDamage = archetype.attackDamage * dmgMult;
+            _baseAttackSpeed = archetype.attacksPerSecond * atkSpdMult;
+            _baseMoveSpeed = archetype.moveSpeed * moveSpdMult;
+            _boneSwarm = _castleShadow = _shadowShot = false;
+            _lastBreathUntil = 0f;
+            _tacticalScanTimer = UnityEngine.Random.Range(0f, 0.20f);
             DamageReduction = Mathf.Clamp(armorReduction, 0f, 0.65f);
             HasRebirthAvailable = canRebirth;
             _bonusAttackRange = bonusAttackRange;
@@ -225,12 +233,48 @@ namespace BreakMyBones
                 mgr.GetStatMultipliers(Archetype, out hp, out damage, out attackSpeed, out movement, out range);
             MaxHealth = _baseMaxHealth * hp;
             CurrentHealth = MaxHealth * Mathf.Clamp01(ratio);
-            AttackDamage = _baseDamage * damage;
-            AttacksPerSecond = _baseAttackSpeed * attackSpeed;
-            MoveSpeed = _baseMoveSpeed * movement;
+            _runDamage = _baseDamage * damage;
+            _runAttackSpeed = _baseAttackSpeed * attackSpeed;
+            _runMoveSpeed = _baseMoveSpeed * movement;
             _runAttackRangeMultiplier = range;
             _runHealthDecay = Team == TeamId.Skeleton && RunUpgradeManager.IsActive("rotting_fury");
             UpdateHealthBar();
+        }
+
+        // Stop counting units that are only marching, out of range or knocked back.
+        public ICombatTarget TacticalAttackTarget
+        {
+            get
+            {
+                if (!IsAlive || Team != TeamId.Skeleton || State != UnitState.Attacking ||
+                    _isBeingKnockedBack || !IsValidEnemyTarget(_currentTarget)) return null;
+                float reach = EffectiveAttackRange + (IsRangedUnit ? 0.85f : 0.30f);
+                return Vector2.Distance(Position, _currentTarget.Position) - _currentTarget.BodyRadius <= reach
+                    ? _currentTarget : null;
+            }
+        }
+
+        public void GrantLastBreath()
+        {
+            if (IsAlive && Team == TeamId.Skeleton)
+                _lastBreathUntil = Time.time + 3f;
+        }
+
+        private void TickTacticalConditions(float dt)
+        {
+            if (Team != TeamId.Skeleton) return;
+            _castleShadow = RunUpgradeManager.IsActive("castle_shadow") &&
+                RunUpgradeManager.IsInCastleSide(Position);
+
+            // Stagger proximity queries; at least three allies, excluding this skeleton.
+            _tacticalScanTimer -= dt;
+            if (_tacticalScanTimer > 0f) return;
+            _tacticalScanTimer = 0.20f;
+            var grid = BattleGridManager.Instance?.SpatialGrid;
+            _boneSwarm = RunUpgradeManager.IsActive("bone_swarm") && grid != null &&
+                grid.QueryAlliesInRadius(AgentId, Position, 3f, TeamId.Skeleton, SharedAllyBuffer, 3) >= 3;
+            _shadowShot = RunUpgradeManager.IsActive("shot_from_the_shadows") && grid != null &&
+                grid.QueryAlliesInRadius(AgentId, Position, 3f, TeamId.Defender, SharedAllyBuffer, 1) == 0;
         }
 
         private bool HasSpecialization(string unitId, string upgradeId) =>
@@ -317,6 +361,8 @@ namespace BreakMyBones
                 EnterDying();
                 return;
             }
+
+            TickTacticalConditions(dt);
 
             // Silent health decay: do not use TakeDamage each frame (minimum hit, sparks and audio).
             if (_runHealthDecay && dt > 0f)
@@ -1605,6 +1651,10 @@ namespace BreakMyBones
         {
             if (!IsAlive) return;
 
+            // Incoming modifiers are applied here once, regardless of melee/projectile/spell source.
+            if (Team == TeamId.Skeleton && RunUpgradeManager.IsActive("castle_shadow") &&
+                RunUpgradeManager.IsInCastleSide(Position)) amount *= 0.85f;
+            amount = GameRunManager.Instance != null ? GameRunManager.Instance.ApplySiegePressure(this, amount) : amount;
             float finalDmg = Mathf.Max(1f, amount * (1f - DamageReduction));
             CurrentHealth = Mathf.Max(0f, CurrentHealth - finalDmg);
             _animator.TriggerHitFlash(0.085f);
@@ -1652,6 +1702,7 @@ namespace BreakMyBones
         {
             if (State == UnitState.Dying) return;
             State = UnitState.Dying;
+            GameRunManager.Instance?.NotifyBattleDeath(this);
             _isBeingKnockedBack = false;
             _deathFailSafeTimer = 1.6f;
             ReleaseCurrentTarget();

@@ -158,6 +158,43 @@ namespace BreakMyBones
         private readonly List<SpellEffectAgent> _activeSpellEffects = new List<SpellEffectAgent>(96);
         private readonly Queue<BattleGridManager.GuardArchetype> _castleReserveQueue = new Queue<BattleGridManager.GuardArchetype>(512);
         private readonly List<UnitAgent> _castleAttackersCache = new List<UnitAgent>(64);
+        private readonly Dictionary<ICombatTarget, int> _siegeAttackCounts = new Dictionary<ICombatTarget, int>(256);
+
+        private void RebuildSiegePressure()
+        {
+            _siegeAttackCounts.Clear();
+            if (!RunUpgradeManager.IsActive("siege_pressure")) return;
+            for (int i = 0; i < _activeSkeletons.Count; i++)
+            {
+                var target = _activeSkeletons[i].TacticalAttackTarget;
+                if (target == null) continue;
+                _siegeAttackCounts.TryGetValue(target, out int count);
+                _siegeAttackCounts[target] = count + 1;
+            }
+        }
+
+        public float ApplySiegePressure(ICombatTarget target, float damage)
+        {
+            return RunUpgradeManager.IsActive("siege_pressure") && target != null && target.Team == TeamId.Defender &&
+                _siegeAttackCounts.TryGetValue(target, out int count) && count >= 3 ? damage * 1.30f : damage;
+        }
+
+        // Actual death, not pool release: animation duration must not shift the death window.
+        public void NotifyBattleDeath(UnitAgent unit)
+        {
+            if (State != GameRunState.Playing || unit == null) return;
+            if (unit.Team == TeamId.Skeleton && RunUpgradeManager.IsActive("last_breath_fury"))
+            {
+                for (int i = 0; i < _activeSkeletons.Count; i++)
+                {
+                    var ally = _activeSkeletons[i];
+                    if (ally != unit && ally.IsAlive && (ally.Position - unit.Position).sqrMagnitude <= 9f)
+                        ally.GrantLastBreath();
+                }
+            }
+            if (RunUpgradeManager.Instance != null && RunUpgradeManager.Instance.RegisterBattleDeath())
+                VfxPoolManager.Instance?.SpawnFloatingText(unit.Position, "FRENZY!", GamePalette.NecroCyan, 1.1f);
+        }
         private float _reserveDeployAccumulator;
         private int _reserveGateCursor;
         private float _castleDefenseAlertTimer;
@@ -870,6 +907,7 @@ namespace BreakMyBones
                     _castleAlertBroadcastCooldown = Mathf.Max(0f, _castleAlertBroadcastCooldown - dt);
             }
             RebuildSpatialGrid();
+            RebuildSiegePressure();
 
             // Tick skeletons & guards (iterate backward safely in case death releases mid-tick)
             for (int i = _activeSkeletons.Count - 1; i >= 0; i--)
@@ -1760,6 +1798,7 @@ namespace BreakMyBones
             _castleDefenseAlertTimer = 0f;
             _castleAlertBroadcastCooldown = 0f;
             _castleAttackersCache.Clear();
+            _siegeAttackCounts.Clear();
 
             for (int i = _activeSkeletons.Count - 1; i >= 0; i--)
             {

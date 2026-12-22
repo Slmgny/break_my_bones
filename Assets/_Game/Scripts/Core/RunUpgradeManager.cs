@@ -58,20 +58,53 @@ namespace BreakMyBones
 
         public event Action ActiveUpgradesChanged;
 
-        // Phase 1: do not offer cards whose gameplay effects are not wired yet.
+        // Only offer cards whose gameplay effects are implemented.
         private static readonly HashSet<string> ImplementedIds = new HashSet<string>
         {
             "fragile_tide", "heavy_bones", "glass_bow", "rotting_fury", "blood_debt", "bloody_siege",
-            "mass_excavation", "siege_shield", "barbed_bone_arrow", "reaping_cleave"
+            "mass_excavation", "siege_shield", "barbed_bone_arrow", "reaping_cleave",
+            "bone_swarm", "castle_shadow", "shot_from_the_shadows", "last_breath_fury",
+            "siege_pressure", "rhythm_of_slaughter"
         };
 
         private int _baseSummonCount;
+
+        // Four most recent actual deaths after choosing Rhythm of Slaughter.
+        // Scaled game time keeps the four-second window paused when gameplay is paused.
+        private readonly Queue<float> _recentDeaths = new Queue<float>(4);
+        public bool IsFrenzyActive => HasUpgrade("rhythm_of_slaughter") &&
+            _recentDeaths.Count == 4 && Time.time - _recentDeaths.Peek() <= 4f;
+
+        public bool RegisterBattleDeath()
+        {
+            if (!HasUpgrade("rhythm_of_slaughter")) return false;
+            bool wasActive = IsFrenzyActive;
+            if (_recentDeaths.Count == 4) _recentDeaths.Dequeue();
+            _recentDeaths.Enqueue(Time.time);
+            return !wasActive && IsFrenzyActive;
+        }
+
+        // In this radial arena the castle is central; the inner half of each
+        // map axis defines the castle-side zone rather than an arbitrary left/right half.
+        public static bool IsInCastleSide(Vector2 pos)
+        {
+            var grid = BattleGridManager.Instance;
+            var castle = CastleController.Instance;
+            if (grid == null || castle == null || !castle.IsAlive) return false;
+            Rect bounds = grid.WorldBounds;
+            Vector2 delta = pos - castle.Position;
+            float extentX = delta.x < 0f ? castle.Position.x - bounds.xMin : bounds.xMax - castle.Position.x;
+            float extentY = delta.y < 0f ? castle.Position.y - bounds.yMin : bounds.yMax - castle.Position.y;
+            return Mathf.Abs(delta.x) <= Mathf.Max(0f, extentX) * 0.5f &&
+                   Mathf.Abs(delta.y) <= Mathf.Max(0f, extentY) * 0.5f;
+        }
 
         public static bool IsActive(string id) => Instance != null && Instance.HasUpgrade(id);
 
         public float SummonCooldownMultiplier =>
             (HasUpgrade("fragile_tide") ? 0.70f : 1f) *
-            (HasUpgrade("blood_debt") ? 1.25f : 1f);
+            (HasUpgrade("blood_debt") ? 1.25f : 1f) *
+            (IsFrenzyActive ? 0.80f : 1f);
 
         // Only successful paid Base Skeleton summons count; bonus copies never recurse.
         public bool RegisterBaseSummon()
@@ -148,6 +181,7 @@ namespace BreakMyBones
         public void ResetRunUpgrades()
         {
             _baseSummonCount = 0;
+            _recentDeaths.Clear();
             if (_activeUpgrades.Count == 0 && _activeIds.Count == 0)
                 return;
 

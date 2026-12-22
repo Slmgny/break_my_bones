@@ -232,6 +232,8 @@ namespace BreakMyBones
         {
             if (!IsAlive) return;
 
+            if (GameRunManager.Instance != null)
+                amount = GameRunManager.Instance.ApplySiegePressure(this, amount);
             _currentHealth = Mathf.Max(0f, _currentHealth - amount);
             _flashTimer = 0.085f;
             _shakeTimer = 0.12f;

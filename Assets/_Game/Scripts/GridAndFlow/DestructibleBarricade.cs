@@ -105,6 +105,8 @@ namespace BreakMyBones
         public void TakeDamage(float amount, Vector2 hitFromWorldPos)
         {
             if (!IsAlive) return;
+            if (GameRunManager.Instance != null)
+                amount = GameRunManager.Instance.ApplySiegePressure(this, amount);
             _currentHealth = Mathf.Max(0f, _currentHealth - amount);
             _flashTimer = 0.09f;
             _shakeTimer = 0.10f;
