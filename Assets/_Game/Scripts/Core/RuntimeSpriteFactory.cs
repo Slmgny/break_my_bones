@@ -15,6 +15,66 @@ namespace BreakMyBones
         private static Sprite _circleParticle;
         private static Sprite _alertExclamation;
         private static Sprite _necromancerCrest;
+        private static Sprite _castlePlinth;
+
+        // One shared pixel-art foundation: no collider, animation or per-tier texture allocation.
+        public static Sprite CastlePlinth
+        {
+            get
+            {
+                if (_castlePlinth != null) return _castlePlinth;
+                const int w = 80, h = 64;
+                var pixels = new Color32[w * h];
+                for (int y = 0; y < h; y++)
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        float nx = (x + 0.5f - w * 0.5f) / 38f;
+                        float ny = (y + 0.5f - h * 0.5f) / 29f;
+                        float d = Mathf.Max(Mathf.Abs(nx), Mathf.Abs(ny)) +
+                                  0.38f * Mathf.Min(Mathf.Abs(nx), Mathf.Abs(ny));
+                        if (d > 1.01f) continue;
+                        Color c;
+                        if (d > 0.95f) c = new Color(0.09f, 0.10f, 0.15f, 0.82f);
+                        else if (d > 0.89f) c = new Color(0.54f, 0.52f, 0.49f, 0.95f);
+                        else if (d > 0.76f)
+                        {
+                            bool joint = (x % 8 == 0 && Mathf.Abs(nx) < 0.76f) ||
+                                         (y % 8 == 0 && Mathf.Abs(ny) < 0.76f);
+                            c = joint ? new Color(0.24f, 0.25f, 0.29f, 0.92f)
+                                      : new Color(0.43f, 0.45f, 0.48f, 0.94f);
+                        }
+                        else if (d > 0.70f) c = new Color(0.66f, 0.58f, 0.43f, 0.92f);
+                        else
+                        {
+                            int mortar = (x + ((y / 5) % 2) * 4) % 8;
+                            c = (y % 5 == 0 || mortar == 0)
+                                ? new Color(0.20f, 0.21f, 0.27f, 0.68f)
+                                : new Color(0.33f, 0.35f, 0.40f, 0.74f);
+                        }
+
+                        // Four carved diamond corner seals, integrated in the foundation sprite.
+                        float rune = Mathf.Abs(Mathf.Abs(nx) - 0.57f) +
+                                     Mathf.Abs(Mathf.Abs(ny) - 0.57f);
+                        if (rune < 0.105f) c = new Color(0.98f, 0.85f, 0.57f, 1f);
+                        else if (rune < 0.17f) c = new Color(0.13f, 0.15f, 0.20f, 0.96f);
+                        pixels[y * w + x] = c;
+                    }
+                }
+                var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+                {
+                    name = "Castle Foundation Art",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp
+                };
+                tex.SetPixels32(pixels);
+                tex.Apply(false, true);
+                _castlePlinth = Sprite.Create(tex, new Rect(0, 0, w, h),
+                    new Vector2(0.5f, 0.5f), 16f, 0, SpriteMeshType.FullRect);
+                return _castlePlinth;
+            }
+        }
+
 
         // Original tiny crown-and-skull insignia, built once and shared by the title UI.
         public static Sprite NecromancerCrest

@@ -70,6 +70,8 @@ namespace BreakMyBones
         private readonly bool[] _thresholdTriggered = new bool[3]; // 75%, 50%, 25%
 
         private SpriteRenderer _bodyRenderer;
+        private SpriteRenderer _plinthRenderer;
+        private SpriteRenderer _flagRenderer;
         private Transform _flagTransform;
         private MaterialPropertyBlock _mpb;
         private float _flashTimer;
@@ -131,6 +133,7 @@ namespace BreakMyBones
                     _visualRoot.gameObject.SetActive(true);
                 }
                 if (_bodyRenderer != null) _bodyRenderer.color = Color.white;
+                RefreshFortressAppearance();
                 SetFlash(0f);
                 HealthChanged?.Invoke(_currentHealth, maxHealth);
             }
@@ -208,6 +211,7 @@ namespace BreakMyBones
                 _bodyRenderer.color = spec.tintColor;
             }
 
+            RefreshFortressAppearance();
             _flashTimer = playPop ? 0.16f : 0f;
             _shakeTimer = playPop ? 0.25f : 0f;
             SetFlash(playPop ? 0.85f : 0f);
@@ -291,6 +295,7 @@ namespace BreakMyBones
                 return;
 
             _thresholdTriggered[index] = true;
+            RefreshFortressAppearance();
             TacticalCameraController.Instance?.AddTrauma(0.42f);
             ProceduralSfx.Instance?.PlaySoulMilestone();
             VfxPoolManager.Instance?.PlayImpactSparks(Position, GamePalette.SoulViolet, 24);
@@ -338,6 +343,8 @@ namespace BreakMyBones
                 var bodyChild = _visualRoot.Find("Body");
                 if (bodyChild != null) _bodyRenderer = bodyChild.GetComponent<SpriteRenderer>();
                 _flagTransform = _visualRoot.Find("BannerFlag");
+                if (_flagTransform != null) _flagRenderer = _flagTransform.GetComponent<SpriteRenderer>();
+                BuildFortressFoundation();
                 _mpb = new MaterialPropertyBlock();
                 return;
             }
@@ -366,6 +373,7 @@ namespace BreakMyBones
                 var flagGo = new GameObject("BannerFlag");
                 flagGo.transform.SetParent(_visualRoot, false);
                 var flagSr = flagGo.AddComponent<SpriteRenderer>();
+                _flagRenderer = flagSr;
                 flagSr.sprite = castleFlagSprite;
                 flagSr.sortingLayerName = "World";
                 flagSr.sortingOrder = 2;
@@ -373,7 +381,38 @@ namespace BreakMyBones
                 _flagTransform = flagGo.transform;
             }
 
+            BuildFortressFoundation();
             _mpb = new MaterialPropertyBlock();
+        }
+
+        private void BuildFortressFoundation()
+        {
+            if (_visualRoot == null || _plinthRenderer != null) return;
+            var foundation = new GameObject("FortressFoundation_VisualOnly");
+            foundation.transform.SetParent(_visualRoot, false);
+            foundation.transform.localPosition = new Vector3(0f, -0.36f, 0f);
+            foundation.transform.localScale = Vector3.one * 0.9f;
+            _plinthRenderer = foundation.AddComponent<SpriteRenderer>();
+            _plinthRenderer.sprite = RuntimeSpriteFactory.CastlePlinth;
+            _plinthRenderer.sortingLayerName = "World";
+            _plinthRenderer.sortingOrder = -2;
+        }
+
+        // Update only at resets, tier transitions and existing health milestones.
+        private void RefreshFortressAppearance()
+        {
+            Color rankTint = !tieredProgressionEnabled ? Color.white :
+                IsBossTier ? new Color(0.94f, 0.66f, 1f, 1f) :
+                CurrentTierNumber >= 4 ? new Color(1f, 0.75f, 0.60f, 1f) :
+                CurrentTierNumber >= 2 ? new Color(0.83f, 0.93f, 1f, 1f) : Color.white;
+            if (_flagRenderer != null)
+                _flagRenderer.color = rankTint;
+            if (_plinthRenderer == null) return;
+            float damageShade = HealthRatio <= 0.25f ? 0.55f : HealthRatio <= 0.5f ? 0.72f :
+                                HealthRatio <= 0.75f ? 0.88f : 1f;
+            Color tint = Color.Lerp(rankTint, new Color(0.63f, 0.48f, 0.47f, 1f), 1f - damageShade);
+            _plinthRenderer.color = new Color(tint.r * damageShade, tint.g * damageShade,
+                tint.b * damageShade, 1f);
         }
 
         private void SetFlash(float amount)

@@ -236,6 +236,28 @@ namespace BreakMyBones
                             if (Mathf.Abs(sector) < 2.4f)
                                 col = new Color(0.42f, 0.72f, 0.66f, 0.66f);
                         }
+                        // Weathered floor inlays and broken masonry silhouettes.
+                        // All marks are flat and subdued; the navigation grid is unchanged.
+                        if (axis > 3.4f && d > ringRadius + 2.0f && edge > 4f)
+                        {
+                            float u = fx - x - 0.5f, v = fy - y - 0.5f;
+                            if (hash % 43 == 2)
+                            {
+                                bool rim = Mathf.Abs(u) < 0.34f && Mathf.Abs(v) < 0.24f;
+                                bool chip = u > 0.12f && v > 0.02f;
+                                if (rim && !chip)
+                                    col = new Color(0.30f, 0.32f, 0.37f, 0.65f);
+                                if (rim && !chip && v > 0.12f)
+                                    col = new Color(0.48f, 0.48f, 0.48f, 0.60f);
+                            }
+                            else if (hash % 17 == 4 && Mathf.Abs(u) < 0.40f)
+                            {
+                                float crack = u < 0f ? u * 0.55f : -u * 0.38f + 0.04f;
+                                if (Mathf.Abs(v - crack) < 0.055f)
+                                    col = new Color(0.06f, 0.08f, 0.12f, 0.60f);
+                            }
+                        }
+
                         // Subtle engraved stone crosses; never obstacles or enemy markers.
                         if (axis > 2.8f && d > ringRadius + 1.5f && hash % 31 == 0)
                         {
