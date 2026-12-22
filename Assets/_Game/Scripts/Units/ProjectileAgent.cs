@@ -17,21 +17,46 @@ namespace BreakMyBones
         private TeamId _ownerTeam;
         private UnitAgent _source;
         private int _sourceGeneration;
+        private string _sourceUnitId;
         private bool _chainTriggered;
+        private bool _isArrow;
+        private int _remainingRicochets;
+        private bool _ricochetTriggered;
         private UnitAgent LiveSource => _source != null && _source.IsAlive && _source.SpawnGeneration == _sourceGeneration ? _source : null;
 
-        private void ApplyProjectileHit(ICombatTarget target, Vector2 origin)
+        private bool ApplyProjectileHit(ICombatTarget target, Vector2 origin)
         {
-            if (_ownerTeam == TeamId.Skeleton && RunUpgradeManager.IsActive("soul_chain") && target is UnitAgent cursed)
+            if (target is UnitAgent hitUnit && _isArrow && hitUnit.TryDeflectArrow(origin))
+                return false;
+
+            if (_ownerTeam == TeamId.Skeleton && target is UnitAgent primaryUnit)
             {
-                cursed.ApplySoulCurse();
-                if (!_chainTriggered)
+                if (_isArrow && _remainingRicochets > 0 && !_ricochetTriggered)
                 {
-                    _chainTriggered = true;
-                    GameRunManager.Instance?.QueueSoulChain(cursed, _damage);
+                    _ricochetTriggered = true;
+                    GameRunManager.Instance?.TrySpawnRicochetArrow(
+                        primaryUnit.Position,
+                        primaryUnit,
+                        _damage,
+                        _renderer != null ? _renderer.sprite : null,
+                        LiveSource,
+                        _remainingRicochets,
+                        _slowFactor,
+                        _slowDuration);
+                }
+
+                if (RunUpgradeManager.IsActive("soul_chain"))
+                {
+                    primaryUnit.ApplySoulCurse();
+                    if (!_chainTriggered)
+                    {
+                        _chainTriggered = true;
+                        GameRunManager.Instance?.QueueSoulChain(primaryUnit, _damage);
+                    }
                 }
             }
-            UnitAgent.ApplyTypedDamage(target, _damage, origin, ranged: true, source: LiveSource);
+            UnitAgent.ApplyTypedDamage(target, _damage, origin, ranged: true, source: LiveSource, isSpell: !_isArrow);
+            return true;
         }
         private Vector2 _startPos;
         private Vector2 _targetPos;
@@ -80,12 +105,19 @@ namespace BreakMyBones
             Sprite[] impactEffectFrames = null,
             float impactEffectScale = 1f,
             int maxPierceTargets = 1,
-            Color? tint = null, UnitAgent source = null)
+            Color? tint = null,
+            UnitAgent source = null,
+            bool isArrow = false,
+            int remainingRicochets = 0)
         {
             _ownerTeam = ownerTeam;
             _source = source;
             _sourceGeneration = source != null ? source.SpawnGeneration : 0;
+            _sourceUnitId = source != null && source.Archetype != null ? source.Archetype.unitId : null;
             _chainTriggered = false;
+            _isArrow = isArrow;
+            _remainingRicochets = Mathf.Max(0, remainingRicochets);
+            _ricochetTriggered = false;
             _startPos = startPos;
             _prevVisualPos = startPos;
             _lockedTarget = lockedTarget;
@@ -218,9 +250,11 @@ namespace BreakMyBones
                         if (victim is UnitAgent ua)
                         {
                             if (!_piercedIds.Add(ua.AgentId)) continue;
-                            ApplyProjectileHit(ua, _startPos);
-                            GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
-                            VfxPoolManager.Instance?.PlayImpactSparks(ua.Position, GamePalette.AmberGold, 4);
+                            if (ApplyProjectileHit(ua, _startPos))
+                            {
+                                GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage, _sourceUnitId);
+                                VfxPoolManager.Instance?.PlayImpactSparks(ua.Position, GamePalette.AmberGold, 4);
+                            }
                             _piercedCount++;
                         }
                     }
@@ -231,7 +265,7 @@ namespace BreakMyBones
                     {
                         _piercedCastle = true;
                         CastleController.Instance.TakeDamage(_damage, _startPos);
-                        GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
+                        GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage, _sourceUnitId);
                         _piercedCount++;
                     }
                 }
@@ -313,10 +347,12 @@ namespace BreakMyBones
                 {
                     var victim = SharedAoeBuffer[i];
                     if (victim == null || !victim.IsAlive) continue;
-                    ApplyProjectileHit(victim, impactPos);
-                    GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
-                    if (_slowDuration > 0f && victim is UnitAgent ua)
-                        ua.ApplySlow(_slowFactor, _slowDuration);
+                    if (ApplyProjectileHit(victim, impactPos))
+                    {
+                        GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage, _sourceUnitId);
+                        if (_slowDuration > 0f && victim is UnitAgent ua)
+                            ua.ApplySlow(_slowFactor, _slowDuration);
+                    }
                     if (ReferenceEquals(victim, CastleController.Instance))
                         hitCastle = true;
                 }
@@ -327,16 +363,18 @@ namespace BreakMyBones
                     if (distToCastle <= _aoeRadius)
                     {
                         CastleController.Instance.TakeDamage(_damage, impactPos);
-                        GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
+                        GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage, _sourceUnitId);
                     }
                 }
             }
             else if (hitTarget != null && hitTarget.IsAlive && hitTarget.Team != _ownerTeam)
             {
-                ApplyProjectileHit(hitTarget, _startPos);
-                GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
-                if (_slowDuration > 0f && hitTarget is UnitAgent ua)
-                    ua.ApplySlow(_slowFactor, _slowDuration);
+                if (ApplyProjectileHit(hitTarget, _startPos))
+                {
+                    GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage, _sourceUnitId);
+                    if (_slowDuration > 0f && hitTarget is UnitAgent ua)
+                        ua.ApplySlow(_slowFactor, _slowDuration);
+                }
             }
             else if (_maxPierceTargets <= 1)
             {

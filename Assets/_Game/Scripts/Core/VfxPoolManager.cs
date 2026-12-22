@@ -217,7 +217,9 @@ namespace BreakMyBones
             var go = new GameObject("FloatingText");
             go.transform.SetParent(_poolRoot, false);
             var tmp = go.AddComponent<TextMeshPro>();
-            tmp.fontSize = 3.4f;
+            var customFont = RuntimeSpriteFactory.M5x7FontAsset;
+            if (customFont != null) tmp.font = customFont;
+            tmp.fontSize = customFont != null ? 4.2f : 3.4f;
             tmp.fontStyle = FontStyles.Bold;
             tmp.alignment = TextAlignmentOptions.Center;
             tmp.textWrappingMode = TextWrappingModes.NoWrap;

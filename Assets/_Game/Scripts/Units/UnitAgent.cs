@@ -296,13 +296,28 @@ namespace BreakMyBones
             Team == TeamId.Skeleton && Archetype != null && Archetype.unitId == unitId &&
             RunUpgradeManager.IsActive(upgradeId);
 
+        public bool TryDeflectArrow(Vector2 fromPos)
+        {
+            if (!IsAlive || Team != TeamId.Skeleton || Archetype == null || Archetype.unitId != "skeleton_armored")
+                return false;
+            float chance = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.ArmoredArrowDeflectChance : 0f;
+            if (chance <= 0f || UnityEngine.Random.value >= chance)
+                return false;
+
+            VfxPoolManager.Instance?.PlayImpactSparks(Position + Vector2.up * 0.35f, new Color(0.85f, 0.92f, 1f, 1f), 5);
+            VfxPoolManager.Instance?.SpawnFloatingText(Position + Vector2.up * 0.72f, "DEFLECT!", new Color(0.75f, 0.92f, 1f, 1f), 0.72f);
+            return true;
+        }
+
         // Typed combat damage without changing ICombatTarget or existing callers outside combat.
-        public static void ApplyTypedDamage(ICombatTarget victim, float amount, Vector2 origin, bool ranged, UnitAgent source = null)
+        public static void ApplyTypedDamage(ICombatTarget victim, float amount, Vector2 origin, bool ranged, UnitAgent source = null, bool isSpell = false)
         {
             if (victim is UnitAgent unit && unit.Team == TeamId.Skeleton)
             {
                 if (!ranged && unit.IsRangedUnit && RunUpgradeManager.IsActive("glass_bow")) amount *= 1.50f;
                 if (ranged && unit.HasSpecialization("skeleton_armored", "siege_shield")) amount *= 0.70f;
+                if (isSpell && unit.Archetype != null && unit.Archetype.unitId == "skeleton_armored" && UpgradeTreeManager.Instance != null)
+                    amount *= UpgradeTreeManager.Instance.ArmoredSpellDamageMult;
             }
             if (victim is UnitAgent damaged) damaged.TakeDamageFrom(amount, origin, source);
             else victim.TakeDamage(amount, origin);
@@ -498,7 +513,7 @@ namespace BreakMyBones
             if (run != null) pulse = run.ApplySiegePressure(this, pulse);
             pulse *= 1f - DamageReduction;
             CurrentHealth = Mathf.Max(0f, CurrentHealth - pulse);
-            run?.RecordDamageDealt(TeamId.Skeleton, pulse);
+            run?.RecordDamageDealt(TeamId.Skeleton, pulse, Archetype != null ? Archetype.unitId : null);
             UpdateHealthBar();
             if (CurrentHealth > 0f) return true;
             EnterDying();
@@ -1142,7 +1157,7 @@ namespace BreakMyBones
                 if (victim != null && victim.IsAlive)
                 {
                     ApplyTypedDamage(victim, dmg, Position, ranged: false, source: this);
-                    GameRunManager.Instance?.RecordDamageDealt(Team, dmg);
+                    GameRunManager.Instance?.RecordDamageDealt(Team, dmg, Archetype != null ? Archetype.unitId : null);
                 }
             }
 
@@ -1184,7 +1199,8 @@ namespace BreakMyBones
 
         private void StartFieldMinionSummon()
         {
-            _fieldSummonTimer = Archetype.minionSummonCooldown;
+            float cdMult = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.LichSummonCooldownMult : 1f;
+            _fieldSummonTimer = Archetype.minionSummonCooldown * cdMult;
             State = UnitState.Attacking;
             var clip = Archetype.fieldSummonClip;
             if (clip == null || clip.frames == null || clip.frames.Length == 0)
@@ -1299,8 +1315,8 @@ namespace BreakMyBones
                             cursed.ApplySoulCurse();
                             if (!chainQueued) { GameRunManager.Instance?.QueueSoulChain(cursed, AttackDamage); chainQueued = true; }
                         }
-                        ApplyTypedDamage(v, AttackDamage, strikePos, ranged: true, source: this);
-                        GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage);
+                        ApplyTypedDamage(v, AttackDamage, strikePos, ranged: true, source: this, isSpell: true);
+                        GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage, Archetype != null ? Archetype.unitId : null);
                         if (Archetype.spellSlowDuration > 0f && v is UnitAgent ua)
                             ua.ApplySlow(Archetype.spellSlowFactor, Archetype.spellSlowDuration);
                         if (ReferenceEquals(v, CastleController.Instance)) hitCastle = true;
@@ -1311,7 +1327,7 @@ namespace BreakMyBones
                         if (dCastle <= Archetype.spellAoeRadius)
                         {
                             CastleController.Instance.TakeDamage(AttackDamage, strikePos);
-                            GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage);
+                            GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage, Archetype != null ? Archetype.unitId : null);
                         }
                     }
                 }
@@ -1322,8 +1338,8 @@ namespace BreakMyBones
                         cursed.ApplySoulCurse();
                         GameRunManager.Instance?.QueueSoulChain(cursed, AttackDamage);
                     }
-                    ApplyTypedDamage(target, AttackDamage, Position, ranged: true, source: this);
-                    GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage);
+                    ApplyTypedDamage(target, AttackDamage, Position, ranged: true, source: this, isSpell: true);
+                    GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage, Archetype != null ? Archetype.unitId : null);
                     if (Archetype.spellSlowDuration > 0f && target is UnitAgent ua)
                         ua.ApplySlow(Archetype.spellSlowFactor, Archetype.spellSlowDuration);
                 }
@@ -1351,7 +1367,9 @@ namespace BreakMyBones
                     slowFactor: 1f,
                     slowDuration: 0f,
                     impactEffectFrames: Archetype.secondaryImpactEffectFrames,
-                    impactEffectScale: Archetype.spellEffectScale, source: this);
+                    impactEffectScale: Archetype.spellEffectScale,
+                    source: this,
+                    isArrow: false);
                 ProceduralSfx.Instance?.PlaySpellCast();
             }
             else if (Archetype.hasRapidAndPiercingModes && _nextShotIsPiercing)
@@ -1368,11 +1386,16 @@ namespace BreakMyBones
                     Mathf.Max(20f, Archetype.projectileSpeed * 1.25f),
                     0.06f,
                     maxPierceTargets: Mathf.Max(2, Archetype.piercingMaxTargets),
-                    tint: GamePalette.AmberGold, source: this);
+                    tint: GamePalette.AmberGold,
+                    source: this,
+                    isArrow: true);
                 ProceduralSfx.Instance?.PlayBowShoot();
             }
             else
             {
+                int ricochets = (Team == TeamId.Skeleton && Archetype.unitId == "skeleton_archer" && UpgradeTreeManager.Instance != null)
+                    ? UpgradeTreeManager.Instance.ArcherRicochetTargets
+                    : 0;
                 GameRunManager.Instance?.SpawnProjectile(
                     Archetype.projectileSprite,
                     Team,
@@ -1383,7 +1406,10 @@ namespace BreakMyBones
                     Archetype.projectileSpeed,
                     Archetype.projectileArcHeight,
                     slowFactor: HasSpecialization("skeleton_archer", "barbed_bone_arrow") ? 0.75f : 1f,
-                    slowDuration: HasSpecialization("skeleton_archer", "barbed_bone_arrow") ? 2f : 0f, source: this);
+                    slowDuration: HasSpecialization("skeleton_archer", "barbed_bone_arrow") ? 2f : 0f,
+                    source: this,
+                    isArrow: true,
+                    remainingRicochets: ricochets);
                 ProceduralSfx.Instance?.PlayBowShoot();
             }
         }
@@ -1398,17 +1424,34 @@ namespace BreakMyBones
 
             TeamId enemyTeam = Team == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
             float reach = Archetype.attackRange + 0.42f;
+            float arcCos = -0.15f;
             bool reaping = HasSpecialization("skeleton_greatsword", "reaping_cleave");
-            int maxHits = Mathf.Clamp(Archetype.maxCleaveTargets + (reaping ? 2 : 0), 1, SharedHitBuffer.Length);
+            int extraCleaveTargets = reaping ? 2 : 0;
+            bool expandedCleave = false;
+            if (Team == TeamId.Skeleton && Archetype.unitId == "skeleton_greatsword" && UpgradeTreeManager.Instance != null)
+            {
+                float cleaveBonus = UpgradeTreeManager.Instance.GreatswordCleaveReachBonus;
+                if (cleaveBonus > 0f)
+                {
+                    reach += cleaveBonus;
+                    arcCos = Mathf.Min(arcCos, UpgradeTreeManager.Instance.GreatswordCleaveArcCos);
+                    extraCleaveTargets += UpgradeTreeManager.Instance.GreatswordCleaveExtraTargets;
+                    expandedCleave = true;
+                }
+            }
+            int maxHits = Mathf.Clamp(Archetype.maxCleaveTargets + extraCleaveTargets, 1, SharedHitBuffer.Length);
 
             int hitCount = BattleGridManager.Instance.SpatialGrid.QueryMeleeArc(
                 Position,
                 _facingDir,
                 reach,
-                arcCosThreshold: -0.15f,
+                arcCosThreshold: arcCos,
                 enemyTeam,
                 SharedHitBuffer,
                 maxHits);
+
+            if (expandedCleave)
+                VfxPoolManager.Instance?.PlayShockwaveRing(Position, reach * 0.85f, GamePalette.SoulViolet, 0.20f);
 
             // Also ensure locked structure (Castle / Barricade) gets hit if right in front of us
             if (hitCount == 0 && IsValidEnemyTarget(_currentTarget))
@@ -1431,7 +1474,7 @@ namespace BreakMyBones
                     ApplyTypedDamage(victim, dmg, Position, ranged: false, source: this);
                     if (reaping && victim is UnitAgent && !victim.IsAlive)
                         Heal(MaxHealth * 0.15f);
-                    GameRunManager.Instance?.RecordDamageDealt(Team, dmg);
+                    GameRunManager.Instance?.RecordDamageDealt(Team, dmg, Archetype != null ? Archetype.unitId : null);
                     if (Team == TeamId.Skeleton && ReferenceEquals(victim, CastleController.Instance))
                         _recentCastleHitTimer = 3.5f;
                 }

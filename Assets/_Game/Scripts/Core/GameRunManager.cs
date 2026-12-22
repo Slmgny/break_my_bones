@@ -11,6 +11,7 @@ namespace BreakMyBones
         Title,
         Playing,
         Paused,
+        RoundSummary,
         SkillTree,
         Victory
     }
@@ -63,17 +64,28 @@ namespace BreakMyBones
         }
     }
 
+    public struct UnitRoundStat
+    {
+        public string UnitId;
+        public string DisplayName;
+        public int SummonedCount;
+        public float DamageDealt;
+    }
+
     public struct RoundSummary
     {
         public int RoundNumber;
         public bool CastleDestroyed;
         public int HighestTierReached;
+        public bool IsNewBestTier;
+        public float DurationSeconds;
         public int BonesEarned;
         public int SoulOrbsEarned;
         public int DamageBonusBones;
         public float TotalDamageDealt;
         public float LowestCastlePercent;
         public int GuardsSlain;
+        public UnitRoundStat[] UnitStats;
     }
 
     /// <summary>
@@ -176,6 +188,10 @@ namespace BreakMyBones
             public SpriteRenderer Visual;
         }
         private readonly Queue<UpgradeReaction> _upgradeReactions = new Queue<UpgradeReaction>(128);
+        private float _roundDurationSeconds;
+        private bool _roundReachedNewBestTier;
+        private readonly Dictionary<string, int> _roundUnitSummoned = new Dictionary<string, int>(8);
+        private readonly Dictionary<string, float> _roundUnitDamage = new Dictionary<string, float>(8);
         private readonly List<CursedZone> _cursedZones = new List<CursedZone>(96);
         private readonly Stack<SpriteRenderer> _zoneVisualPool = new Stack<SpriteRenderer>(96);
         private readonly List<UnitAgent> _blastTargets = new List<UnitAgent>(224);
@@ -531,18 +547,13 @@ namespace BreakMyBones
             if (chosen == null) return;
 
             var upgrades = applyUpgrades ? UpgradeTreeManager.Instance : null;
-            float hpMult = upgrades != null ? upgrades.SkeletonHealthMult : 1f;
-            float dmgMult = upgrades != null ? upgrades.SkeletonDamageMult : 1f;
-            float atkSpdMult = upgrades != null ? upgrades.SkeletonAttackSpeedMult : 1f;
+            float hpMult = upgrades != null ? upgrades.GetUnitHealthMult(chosen.unitId) : 1f;
+            float dmgMult = upgrades != null ? upgrades.GetUnitDamageMult(chosen.unitId) : 1f;
+            float atkSpdMult = upgrades != null ? upgrades.GetUnitAttackSpeedMult(chosen.unitId) : 1f;
             float moveMult = upgrades != null ? upgrades.SkeletonMoveSpeedMult : 1f;
             float armor = cardIndex == 2 ? (upgrades != null ? upgrades.ArmoredCardDamageReduction : 0.25f) : 0f;
-            float bonusRange = cardIndex == 1 && upgrades != null ? upgrades.ArcherCardBonusRange : 0f;
-            int bonusMinions = cardIndex == 4 && upgrades != null ? upgrades.NecromancerBonusMinions : 0;
-
-            if (cardIndex == 1 && upgrades != null) dmgMult *= upgrades.ArcherCardBonusDmgMult;
-            else if (cardIndex == 2 && upgrades != null) hpMult *= upgrades.ArmoredCardBonusHpMult;
-            else if (cardIndex == 3 && upgrades != null) dmgMult *= upgrades.GreatswordCardBonusDmgMult;
-            else if (cardIndex == 4 && upgrades != null) dmgMult *= upgrades.NecromancerCardBonusDmgMult;
+            float bonusRange = 0f;
+            int bonusMinions = cardIndex == 4 && upgrades != null ? upgrades.LichBonusMinions : 0;
 
             var unit = _unitPool.Get();
             unit.Died -= OnUnitDied;
@@ -653,6 +664,10 @@ namespace BreakMyBones
             _roundSoulOrbsCollected = 0;
             _roundSkeletonDamageDealt = 0f;
             _roundGuardsSlain = 0;
+            _roundDurationSeconds = 0f;
+            _roundReachedNewBestTier = false;
+            _roundUnitSummoned.Clear();
+            _roundUnitDamage.Clear();
             _roundEndGraceTimer = 0f;
             _warHornTimer = 0f;
             _reserveDeployAccumulator = 0f;
@@ -674,6 +689,13 @@ namespace BreakMyBones
             EnsureValidSelectedCard();
             EnergyChanged?.Invoke();
             SetState(GameRunState.Playing);
+        }
+
+        public void OpenSkillTreeAfterRound()
+        {
+            Time.timeScale = 1f;
+            TacticalCameraController.Instance?.SetInputLocked(true);
+            SetState(GameRunState.SkillTree);
         }
 
         public void OpenSkillTreeFromTitle()
@@ -700,6 +722,10 @@ namespace BreakMyBones
             _roundSoulOrbsCollected = 0;
             _roundSkeletonDamageDealt = 0f;
             _roundGuardsSlain = 0;
+            _roundDurationSeconds = 0f;
+            _roundReachedNewBestTier = false;
+            _roundUnitSummoned.Clear();
+            _roundUnitDamage.Clear();
             _roundEndGraceTimer = 0f;
             _warHornTimer = 0f;
             _reserveDeployAccumulator = 0f;
@@ -929,31 +955,20 @@ namespace BreakMyBones
             float armor = 0f;
             bool isElite = cardIndex > 0;
 
-            float hpMult = upgrades != null ? upgrades.SkeletonHealthMult : 1f;
-            float dmgMult = upgrades != null ? upgrades.SkeletonDamageMult : 1f;
-            float atkSpdMult = upgrades != null ? upgrades.SkeletonAttackSpeedMult : 1f;
+            float hpMult = upgrades != null ? upgrades.GetUnitHealthMult(chosen.unitId) : 1f;
+            float dmgMult = upgrades != null ? upgrades.GetUnitDamageMult(chosen.unitId) : 1f;
+            float atkSpdMult = upgrades != null ? upgrades.GetUnitAttackSpeedMult(chosen.unitId) : 1f;
             float moveMult = upgrades != null ? upgrades.SkeletonMoveSpeedMult : 1f;
             float bonusRange = 0f;
             int bonusMinions = 0;
 
-            if (cardIndex == 1 && archerSkeletonArchetype != null)
-            {
-                dmgMult *= upgrades != null ? upgrades.ArcherCardBonusDmgMult : 1f;
-                bonusRange = upgrades != null ? upgrades.ArcherCardBonusRange : 0f;
-            }
-            else if (cardIndex == 2 && armoredSkeletonArchetype != null)
+            if (cardIndex == 2 && armoredSkeletonArchetype != null)
             {
                 armor = upgrades != null ? upgrades.ArmoredCardDamageReduction : 0.25f;
-                hpMult *= upgrades != null ? upgrades.ArmoredCardBonusHpMult : 1f;
-            }
-            else if (cardIndex == 3 && greatswordSkeletonArchetype != null)
-            {
-                dmgMult *= upgrades != null ? upgrades.GreatswordCardBonusDmgMult : 1f;
             }
             else if (cardIndex == 4 && necromancerSkeletonArchetype != null)
             {
-                dmgMult *= upgrades != null ? upgrades.NecromancerCardBonusDmgMult : 1f;
-                bonusMinions = upgrades != null ? upgrades.NecromancerBonusMinions : 0;
+                bonusMinions = upgrades != null ? upgrades.LichBonusMinions : 0;
             }
 
             bool canRebirth = upgrades != null && upgrades.UndyingRebirthChance > 0f && UnityEngine.Random.value < upgrades.UndyingRebirthChance;
@@ -963,6 +978,12 @@ namespace BreakMyBones
             unit.Died += OnUnitDied;
             unit.Spawn(chosen, worldPos, hitFlashMaterial, hpMult, dmgMult, atkSpdMult, moveMult, armor, canRebirth, playSummonAnim: true, bonusAttackRange: bonusRange, bonusMinionsPerCast: bonusMinions);
             _activeSkeletons.Add(unit);
+
+            if (!sandboxMode && chosen != null && !string.IsNullOrEmpty(chosen.unitId))
+            {
+                _roundUnitSummoned.TryGetValue(chosen.unitId, out int prev);
+                _roundUnitSummoned[chosen.unitId] = prev + 1;
+            }
 
             VfxPoolManager.Instance?.PlaySummonBurst(worldPos, isElite || isBonusTwin);
         }
@@ -1016,13 +1037,60 @@ namespace BreakMyBones
             Sprite[] impactEffectFrames = null,
             float impactEffectScale = 1f,
             int maxPierceTargets = 1,
-            Color? tint = null, UnitAgent source = null)
+            Color? tint = null,
+            UnitAgent source = null,
+            bool isArrow = false,
+            int remainingRicochets = 0)
         {
             if (_projectilePool == null) return;
             var proj = _projectilePool.Get();
             proj.Launch(sprite, ownerTeam, startPos, targetPos, lockedTarget, damage, speed, arcHeight, OnProjectileFinished,
-                flightFrames, aoeRadius, slowFactor, slowDuration, impactEffectFrames, impactEffectScale, maxPierceTargets, tint, source);
+                flightFrames, aoeRadius, slowFactor, slowDuration, impactEffectFrames, impactEffectScale, maxPierceTargets, tint, source,
+                isArrow, remainingRicochets);
             _activeProjectiles.Add(proj);
+        }
+
+        public void TrySpawnRicochetArrow(
+            Vector2 fromPos,
+            UnitAgent primaryTarget,
+            float sourceDamage,
+            Sprite arrowSprite,
+            UnitAgent source,
+            int remainingRicochets,
+            float slowFactor,
+            float slowDuration)
+        {
+            if (State != GameRunState.Playing || remainingRicochets <= 0 || _projectilePool == null) return;
+            int excludeId = primaryTarget != null ? primaryTarget.AgentId : -1;
+            UnitAgent nearest = null;
+            float bestSqr = 4.8f * 4.8f;
+            for (int i = 0; i < _activeGuards.Count; i++)
+            {
+                var g = _activeGuards[i];
+                if (g == null || !g.IsAlive || g.AgentId == excludeId) continue;
+                float d = (g.Position - fromPos).sqrMagnitude;
+                if (d < bestSqr)
+                {
+                    bestSqr = d;
+                    nearest = g;
+                }
+            }
+            if (nearest == null) return;
+            SpawnProjectile(
+                arrowSprite,
+                TeamId.Skeleton,
+                fromPos + Vector2.up * 0.35f,
+                nearest.Position + Vector2.up * 0.35f,
+                nearest,
+                sourceDamage * 0.75f,
+                speed: 17f,
+                arcHeight: 0.32f,
+                slowFactor: slowFactor,
+                slowDuration: slowDuration,
+                tint: new Color(0.95f, 1f, 0.85f, 1f),
+                source: source,
+                isArrow: true,
+                remainingRicochets: remainingRicochets - 1);
         }
 
         private void OnProjectileFinished(ProjectileAgent proj)
@@ -1093,10 +1161,15 @@ namespace BreakMyBones
             }
         }
 
-        public void RecordDamageDealt(TeamId attackerTeam, float amount)
+        public void RecordDamageDealt(TeamId attackerTeam, float amount, string attackerUnitId = null)
         {
-            if (attackerTeam == TeamId.Skeleton)
-                _roundSkeletonDamageDealt += amount;
+            if (attackerTeam != TeamId.Skeleton || amount <= 0f) return;
+            _roundSkeletonDamageDealt += amount;
+            if (!string.IsNullOrEmpty(attackerUnitId))
+            {
+                _roundUnitDamage.TryGetValue(attackerUnitId, out float prev);
+                _roundUnitDamage[attackerUnitId] = prev + amount;
+            }
         }
 
         private void Update()
@@ -1117,6 +1190,8 @@ namespace BreakMyBones
                 RebuildSpatialGrid();
                 return;
             }
+            if (!sandboxMode && State == GameRunState.Playing)
+                _roundDurationSeconds += dt;
             if (State == GameRunState.Playing)
             {
                 if (SummonCooldownRemaining > 0f)
@@ -1569,6 +1644,7 @@ namespace BreakMyBones
 
             int nextTierNum = nextTierIndex + 1;
             bool newBest = UpgradeTreeManager.Instance != null && UpgradeTreeManager.Instance.RecordTierReached(nextTierNum);
+            if (newBest) _roundReachedNewBestTier = true;
 
             string nextTitle = castle != null ? castle.DisplayTitle : $"TIER {nextTierNum}";
             string bestTag = newBest ? " • NEW BEST!" : "";
@@ -1968,20 +2044,23 @@ namespace BreakMyBones
             float castlePct = CastleController.Instance != null ? CastleController.Instance.HealthRatio * 100f : 0f;
 
             int reachedTier = CastleController.Instance != null ? CastleController.Instance.CurrentTierNumber : 1;
-            if (useTieredArenaMode)
-                UpgradeTreeManager.Instance?.RecordTierReached(reachedTier);
+            if (useTieredArenaMode && UpgradeTreeManager.Instance != null && UpgradeTreeManager.Instance.RecordTierReached(reachedTier))
+                _roundReachedNewBestTier = true;
 
             LastRoundSummary = new RoundSummary
             {
                 RoundNumber = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.CurrentRound : 1,
                 CastleDestroyed = castleDestroyed,
                 HighestTierReached = reachedTier,
+                IsNewBestTier = _roundReachedNewBestTier,
+                DurationSeconds = _roundDurationSeconds,
                 BonesEarned = _roundBonesCollected,
                 SoulOrbsEarned = _roundSoulOrbsCollected,
                 DamageBonusBones = damageBonusBones,
                 TotalDamageDealt = _roundSkeletonDamageDealt,
                 LowestCastlePercent = castleDestroyed ? 0f : castlePct,
-                GuardsSlain = _roundGuardsSlain
+                GuardsSlain = _roundGuardsSlain,
+                UnitStats = BuildUnitRoundStats()
             };
 
             UpgradeTreeManager.Instance?.IncrementRound(castleDestroyed);
@@ -1990,7 +2069,36 @@ namespace BreakMyBones
                 ProceduralSfx.Instance?.PlayDefeat();
 
             TacticalCameraController.Instance?.SetInputLocked(true);
-            SetState(castleDestroyed ? GameRunState.Victory : GameRunState.SkillTree);
+            SetState(castleDestroyed ? GameRunState.Victory : GameRunState.RoundSummary);
+        }
+
+        private UnitRoundStat[] BuildUnitRoundStats()
+        {
+            var stats = new List<UnitRoundStat>(SkeletonCardCount);
+            for (int i = 0; i < SkeletonCardCount; i++)
+            {
+                var info = GetCardInfo(i);
+                string uid = info.Archetype != null ? info.Archetype.unitId : null;
+                if (string.IsNullOrEmpty(uid)) continue;
+                _roundUnitSummoned.TryGetValue(uid, out int summoned);
+                _roundUnitDamage.TryGetValue(uid, out float dmg);
+                if (summoned <= 0 && dmg <= 0.1f) continue;
+
+                stats.Add(new UnitRoundStat
+                {
+                    UnitId = uid,
+                    DisplayName = info.DisplayName,
+                    SummonedCount = summoned,
+                    DamageDealt = dmg
+                });
+            }
+
+            stats.Sort((a, b) =>
+            {
+                int cmp = b.DamageDealt.CompareTo(a.DamageDealt);
+                return cmp != 0 ? cmp : b.SummonedCount.CompareTo(a.SummonedCount);
+            });
+            return stats.ToArray();
         }
 
         private void PrepareBattlefield()

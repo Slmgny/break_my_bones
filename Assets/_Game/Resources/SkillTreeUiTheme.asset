@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e7a1c5e8f4b24d3b9a1e2f3c4d5e6f70, type: 3}
+  m_Name: SkillTreeUiTheme
+  m_EditorClassIdentifier: 
+  darkAgesTilesheet: {fileID: 2800000, guid: b8e32eca86e4fe144bb8bb2bee4420b9, type: 3}
+  iconsRpgSheet: {fileID: 2800000, guid: 568734b606224d34880333753c88fbc8, type: 3}
+  hourglassIcon: {fileID: 2800000, guid: d4a99ebb2d6079341af250883fc4a511, type: 3}
+  lightningIcon: {fileID: 2800000, guid: bd0f8f8fec015f946b6aca570a9370c1, type: 3}
+  boneIcon: {fileID: 2800000, guid: cb117b91603d57c4f8e8ef984163c9e8, type: 3}
+  padlockIcon: {fileID: 2800000, guid: 6b772ebed2d17c94a8952c392b8cb4f2, type: 3}
+  m5x7Font: {fileID: 12800000, guid: 1635550a961f2904ca29c3dae0c0de39, type: 3}
+  settingsCogIcon: {fileID: 2800000, guid: 5a5fcc5822bf67d4b80405239bdc7a18, type: 3}
+  exitDoorwayIcon: {fileID: 2800000, guid: f9ffa5be09bc4cc49a72db4064359a54, type: 3}

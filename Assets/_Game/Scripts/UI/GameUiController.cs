@@ -26,11 +26,25 @@ namespace BreakMyBones
         // Screen Roots
         private GameObject _titleScreen;
         private GameObject _hudScreen;
+        private GameObject _roundSummaryScreen;
         private GameObject _skillTreeScreen;
         private GameObject _pauseScreen;
         private GameObject _victoryScreen;
         private GameObject _resetConfirmModal;
+        private GameObject _titleSettingsModal;
         private GameObject _upgradeDraftModal;
+
+        // Round Summary Screen Elements
+        private TextMeshProUGUI _rsTitleText;
+        private TextMeshProUGUI _rsTierValue;
+        private TextMeshProUGUI _rsTierSubText;
+        private TextMeshProUGUI _rsDurationValue;
+        private TextMeshProUGUI _rsKillsValue;
+        private TextMeshProUGUI _rsDamageValue;
+        private TextMeshProUGUI _rsBonesValue;
+        private TextMeshProUGUI _rsSoulsValue;
+        private RectTransform _rsUnitRowsContainer;
+        private GameObject _rsEmptyUnitsLabel;
 
         // Run Upgrades Draft & Active Viewer
         private TextMeshProUGUI _draftTitleText;
@@ -39,7 +53,8 @@ namespace BreakMyBones
         private UnityEngine.UI.Button _hudUpgradesToggleBtn;
         private TextMeshProUGUI _hudUpgradesToggleLabel;
         private GameObject _hudUpgradesDrawer;
-        private TextMeshProUGUI _hudUpgradesListText;
+        private RectTransform _hudUpgradesCardContainer;
+        private GameObject _hudUpgradesEmptyLabel;
         private TextMeshProUGUI _pauseUpgradesHeaderText;
         private TextMeshProUGUI _pauseUpgradesListText;
 
@@ -75,14 +90,16 @@ namespace BreakMyBones
         private float _cardReadyPopTimer;
 
         // Skill Tree Elements
-        private readonly Dictionary<string, NodeWidget> _nodeWidgets = new Dictionary<string, NodeWidget>();
-        private readonly List<EdgeWidget> _edgeWidgets = new List<EdgeWidget>();
+        private SkillTreeCanvasController _skillTreeCanvas;
         private string _selectedNodeId = "necromancy_core";
 
         private TextMeshProUGUI _treeBoneBalanceText;
         private TextMeshProUGUI _treeSoulBalanceText;
         private TextMeshProUGUI _summaryHeaderText;
         private TextMeshProUGUI _summaryStatsText;
+        private Image _selectedNodePreviewUnit;
+        private Image _selectedNodePreviewUnitRight;
+        private Image _selectedNodePreviewBadge;
         private TextMeshProUGUI _selectedNodeTitleText;
         private TextMeshProUGUI _selectedNodeLevelText;
         private TextMeshProUGUI _selectedNodeDescText;
@@ -94,31 +111,12 @@ namespace BreakMyBones
         // Victory Screen Elements
         private TextMeshProUGUI _victoryStatsText;
 
-        private class NodeWidget
-        {
-            public SkillNodeDefinition Def;
-            public RectTransform Rect;
-            public UnityEngine.UI.Image OuterBorder;
-            public UnityEngine.UI.Image InnerFill;
-            public UnityEngine.UI.Image CurrencyDot;
-            public TextMeshProUGUI TitleLabel;
-            public TextMeshProUGUI LevelBadge;
-            public UnityEngine.UI.Button Button;
-        }
-
-        private class EdgeWidget
-        {
-            public string ParentId;
-            public string ChildId;
-            public UnityEngine.UI.Image LineImage;
-        }
-
         private class SummonCardWidget
         {
             public int Index;
             public RectTransform Rect;
             public UnityEngine.UI.Image OuterBorder;
-            public UnityEngine.UI.Image InnerFill;
+            public GameObject SelectedOutline;
             public UnityEngine.UI.Image Portrait;
             public UnityEngine.UI.Image CooldownOverlay;
             public TextMeshProUGUI CooldownText;
@@ -256,9 +254,11 @@ namespace BreakMyBones
             _titleScreen.SetActive(state == GameRunState.Title);
             _hudScreen.SetActive(state == GameRunState.Playing || state == GameRunState.Paused);
             _pauseScreen.SetActive(state == GameRunState.Paused);
+            if (_roundSummaryScreen != null) _roundSummaryScreen.SetActive(state == GameRunState.RoundSummary);
             _skillTreeScreen.SetActive(state == GameRunState.SkillTree);
             _victoryScreen.SetActive(state == GameRunState.Victory);
             if (_resetConfirmModal != null) _resetConfirmModal.SetActive(false);
+            if (_titleSettingsModal != null) _titleSettingsModal.SetActive(false);
             if (state != GameRunState.Playing && _hudUpgradesDrawer != null) _hudUpgradesDrawer.SetActive(false);
             if (state != GameRunState.Playing && state != GameRunState.Paused && _upgradeDraftModal != null) _upgradeDraftModal.SetActive(false);
             if (state == GameRunState.Paused) RefreshRunUpgradesViews();
@@ -270,8 +270,13 @@ namespace BreakMyBones
                 RefreshHudValues();
                 RefreshSummonCardBar();
             }
+            else if (state == GameRunState.RoundSummary)
+            {
+                PopulateRoundSummaryScreen();
+            }
             else if (state == GameRunState.SkillTree)
             {
+                _skillTreeCanvas?.ResetView();
                 PopulateRunSummaryAndTree();
             }
             else if (state == GameRunState.Victory)
@@ -314,19 +319,34 @@ namespace BreakMyBones
         {
             _milestoneBannerText.text = message;
             _milestoneBannerText.color = accentColor;
-            _milestoneBannerGroup.gameObject.SetActive(true);
             var rt = _milestoneBannerGroup.GetComponent<RectTransform>();
+            const float startY = -155f;
+            rt.anchoredPosition = new Vector2(0f, startY);
+            rt.localScale = Vector3.one * 0.90f;
+            _milestoneBannerGroup.alpha = 0f;
+            _milestoneBannerGroup.gameObject.SetActive(true);
 
-            yield return Ease.Tween(0.28f, t =>
+            // Phase 1: Crisp pop-in while lifting slightly
+            yield return Ease.Tween(0.18f, t =>
             {
-                _milestoneBannerGroup.alpha = Mathf.Clamp01(t * 1.4f);
-                rt.localScale = Vector3.one * Mathf.Lerp(0.65f, 1.0f, t);
-            }, Ease.OutBack, unscaled: true);
+                _milestoneBannerGroup.alpha = t;
+                rt.localScale = Vector3.one * Mathf.Lerp(0.90f, 1.0f, t);
+                rt.anchoredPosition = new Vector2(0f, Mathf.Lerp(startY, -148f, t));
+            }, Ease.OutCubic, unscaled: true);
 
-            float wait = 0f;
-            while (wait < 2.2f) { wait += Time.unscaledDeltaTime; yield return null; }
+            // Phase 2: Clear readable hold drifting smoothly upward
+            yield return Ease.Tween(0.85f, t =>
+            {
+                rt.anchoredPosition = new Vector2(0f, Mathf.Lerp(-148f, -138f, t));
+            }, Ease.OutCubic, unscaled: true);
 
-            yield return Ease.Tween(0.25f, t => _milestoneBannerGroup.alpha = 1f - t, Ease.OutCubic, unscaled: true);
+            // Phase 3: Graceful float-up and slow fade-out
+            yield return Ease.Tween(1.35f, t =>
+            {
+                _milestoneBannerGroup.alpha = 1f - t;
+                rt.anchoredPosition = new Vector2(0f, Mathf.Lerp(-138f, -96f, t));
+            }, Ease.OutCubic, unscaled: true);
+
             _milestoneBannerGroup.gameObject.SetActive(false);
         }
 
@@ -344,7 +364,7 @@ namespace BreakMyBones
             {
                 var cardInfo = run.GetCardInfo(run.SelectedCardIndex);
                 float cost = run.GetCardEnergyCost(run.SelectedCardIndex);
-                _energyText.text = $"ENERGY: {Mathf.FloorToInt(run.CurrentEnergy)} / {Mathf.FloorToInt(run.MaxEnergy)}  <size=78%><color=#9AA7BD>({cardInfo.DisplayName}: {cost:0})</color></size>";
+                _energyText.text = $"ENERGY: {Mathf.FloorToInt(run.CurrentEnergy)} / {Mathf.FloorToInt(run.MaxEnergy)}  ({cardInfo.DisplayName}: {cost:0})";
             }
             if (upg != null && _roundBadgeText != null)
             {
@@ -420,10 +440,12 @@ namespace BreakMyBones
             var rootRect = canvasGo.GetComponent<RectTransform>();
             BuildTitleScreen(rootRect);
             BuildHudScreen(rootRect);
+            BuildRoundSummaryScreen(rootRect);
             BuildSkillTreeScreen(rootRect);
             BuildPauseScreen(rootRect);
             BuildVictoryScreen(rootRect);
             BuildResetConfirmModal(rootRect);
+            BuildTitleSettingsModal(rootRect);
             BuildUpgradeDraftModal(rootRect);
 
             // Topmost transition fade overlay
@@ -439,46 +461,134 @@ namespace BreakMyBones
             _titleScreen = CreatePanel("TitleScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.52f), stretchFull: true);
             var root = _titleScreen.GetComponent<RectTransform>();
 
-            var centerCard = CreateCard("TitleHeroCard", root, new Vector2(0.5f, 0.54f), new Vector2(880f, 520f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.90f), GamePalette.PanelBorder);
+            _titlePromptPulse = null;
 
-            CreateText("GenreCaption", centerCard, "REVERSE TOWER DEFENSE  •  NECROMANCER ROGUELITE", 18f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.86f), new Vector2(780f, 34f));
-            CreateText("MainTitle", centerCard, "BREAK MY BONES", 64f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.70f), new Vector2(820f, 86f));
-            CreateText("SubDesc", centerCard,
-                "Summon your skeletal horde from the outer perimeter, smash through chokepoints and guards, and raze the Main Castle.\nEvery fallen siege fuels a deadlier army.",
-                20f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.50f), new Vector2(760f, 78f));
+            var window = new GameObject("TitleHeroCard", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            window.SetParent(root, false);
+            window.anchorMin = window.anchorMax = new Vector2(0.5f, 0.5f);
+            window.pivot = new Vector2(0.5f, 0.5f);
+            window.anchoredPosition = Vector2.zero;
+            window.sizeDelta = new Vector2(560f, 580f);
+            var winImg = window.GetComponent<Image>();
+            winImg.sprite = RuntimeSpriteFactory.DarkAgesTitleBox;
+            winImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            winImg.pixelsPerUnitMultiplier = 0.45f;
+            winImg.color = Color.white;
 
-            var startBtn = CreateStyledButton("StartSiegeButton", centerCard, "START SIEGE", new Vector2(-155f, -110f), new Vector2(280f, 64f), GamePalette.NecroCyanDim, GamePalette.NecroCyan, GamePalette.TextPrimary, 24f);
-            startBtn.onClick.AddListener(() =>
+            var title = CreateText("MainTitle", window, "BREAK MY BONES", 56f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Normal, new Vector2(0.5f, 0.80f), new Vector2(490f, 84f));
+            title.fontSize = 62f;
+
+            var dividerGo = new GameObject("TitleDivider", typeof(RectTransform), typeof(Image));
+            var divRt = dividerGo.GetComponent<RectTransform>();
+            divRt.SetParent(window, false);
+            divRt.anchorMin = divRt.anchorMax = new Vector2(0.5f, 0.68f);
+            divRt.pivot = new Vector2(0.5f, 0.5f);
+            divRt.anchoredPosition = Vector2.zero;
+            divRt.sizeDelta = new Vector2(360f, 2f);
+            var divImg = dividerGo.GetComponent<Image>();
+            divImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+            divImg.color = new Color(0.50f, 0.48f, 0.44f, 0.65f);
+            divImg.raycastTarget = false;
+
+            CreateClassicMenuButton("StartSiegeButton", window, "START SIEGE", new Vector2(0f, 54f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.StartNewRound();
             });
 
-            var treeBtn = CreateStyledButton("OpenTreeFromTitleBtn", centerCard, "SKILL TREE", new Vector2(155f, -110f), new Vector2(280f, 64f), GamePalette.SoulVioletDim, GamePalette.SoulViolet, GamePalette.BoneIvory, 22f);
-            treeBtn.onClick.AddListener(() =>
+            CreateClassicMenuButton("OpenTreeFromTitleBtn", window, "SKILL TREE", new Vector2(0f, 0f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.OpenSkillTreeFromTitle();
             });
 
-            var sandboxBtn = CreateStyledButton("TitleSandboxTestBtn", centerCard, "SANDBOX TEST", new Vector2(-132f, -196f), new Vector2(240f, 44f), GamePalette.PanelMid, GamePalette.AmberGold, GamePalette.AmberGold, 16f);
-            sandboxBtn.onClick.AddListener(() =>
+            CreateClassicMenuButton("TitleSettingsBtn", window, "SETTINGS", new Vector2(0f, -54f), () =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                if (_titleSettingsModal != null)
+                {
+                    _titleSettingsModal.transform.SetAsLastSibling();
+                    _titleSettingsModal.SetActive(true);
+                }
+            });
+
+            CreateClassicMenuButton("TitleSandboxTestBtn", window, "SANDBOX TEST", new Vector2(0f, -108f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 Time.timeScale = 1f;
                 SceneManager.LoadScene("SandboxTest");
             });
 
-            var resetBtn = CreateStyledButton("TitleResetProgressBtn", centerCard, "RESET PROGRESS", new Vector2(132f, -196f), new Vector2(240f, 44f), GamePalette.BloodDark, GamePalette.BloodCrimson, GamePalette.BoneIvory, 16f);
-            resetBtn.onClick.AddListener(() =>
+            CreateClassicMenuButton("TitleResetProgressBtn", window, "RESET PROGRESS", new Vector2(0f, -162f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 OpenResetConfirmModal();
             });
+        }
 
-            var promptPill = CreateAnchoredCard("BottomPromptPill", root, new Vector2(0.5f, 0.10f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1180f, 44f), GamePalette.WithAlpha(GamePalette.AbyssBg, 0.88f), GamePalette.PanelBorder);
-            _titlePromptPulse = CreateText("BottomPrompt", promptPill, "LEFT CLICK / HOLD: SUMMON HORDE   •   SCROLL WHEEL: ZOOM IN / OUT   •   RIGHT DRAG / WASD: PAN CAMERA",
-                16f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(1140f, 32f));
+        private void BuildTitleSettingsModal(RectTransform parent)
+        {
+            _titleSettingsModal = CreatePanel("TitleSettingsModal", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.78f), stretchFull: true);
+            var root = _titleSettingsModal.GetComponent<RectTransform>();
+
+            var card = new GameObject("TitleSettingsCard", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            card.SetParent(root, false);
+            card.anchorMin = card.anchorMax = new Vector2(0.5f, 0.5f);
+            card.pivot = new Vector2(0.5f, 0.5f);
+            card.anchoredPosition = Vector2.zero;
+            card.sizeDelta = new Vector2(520f, 380f);
+            var cardImg = card.GetComponent<Image>();
+            cardImg.sprite = RuntimeSpriteFactory.DarkAgesTitleBox;
+            cardImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            cardImg.pixelsPerUnitMultiplier = 0.45f;
+            cardImg.color = Color.white;
+
+            var title = CreateText("SettingsTitle", card, "SETTINGS", 42f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Normal, new Vector2(0.5f, 0.82f), new Vector2(420f, 52f));
+            title.fontSize = 48f;
+
+            CreateVolumeSlider(card, "Ambience", new Vector2(0f, 44f), 0.45f, v => ProceduralSfx.Instance?.SetMusicGain(v));
+            CreateVolumeSlider(card, "SFX Volume", new Vector2(0f, -26f), 0.75f, v => ProceduralSfx.Instance?.SetSfxGain(v));
+
+            CreateClassicMenuButton("TitleSettingsBackBtn", card, "BACK", new Vector2(0f, -124f), () =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                _titleSettingsModal.SetActive(false);
+            });
+
+            _titleSettingsModal.SetActive(false);
+        }
+
+        private static Button CreateClassicMenuButton(string name, RectTransform parent, string labelText, Vector2 offset, Action onClick)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button), typeof(ClassicMenuButton));
+            var rt = go.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = offset;
+            rt.sizeDelta = new Vector2(360f, 48f);
+
+            // Invisible hit-target graphic so hovering anywhere on the line triggers glow
+            var hitImg = go.GetComponent<Image>();
+            hitImg.color = new Color(0f, 0f, 0f, 0f);
+            hitImg.raycastTarget = true;
+
+            var lbl = CreateText("Label", rt, labelText, 30f, new Color(0.72f, 0.70f, 0.65f, 1f), FontStyles.Normal, new Vector2(0.5f, 0.5f), new Vector2(360f, 48f));
+            lbl.fontSize = 38f;
+
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = hitImg;
+            btn.transition = Selectable.Transition.None;
+            if (onClick != null) btn.onClick.AddListener(() => onClick());
+
+            var hover = go.GetComponent<ClassicMenuButton>();
+            hover.label = lbl;
+            hover.baseText = labelText;
+            hover.normalColor = new Color(0.72f, 0.70f, 0.65f, 1f);
+            hover.hoverColor = Color.white;
+            hover.hoverScale = 1.08f;
+
+            return btn;
         }
 
         private void BuildHudScreen(RectTransform parent)
@@ -488,10 +598,11 @@ namespace BreakMyBones
             rt.SetParent(parent, false);
             StretchFull(rt);
 
-            // 1. TOP-CENTER: Main Castle Boss Health Bar + 75% / 50% / 25% Threshold Markers
-            var castlePanel = CreateAnchoredCard("CastleHealthPanel", rt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(660f, 78f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
+            // 1. TOP-CENTER: Main Castle Boss Health Bar + 75% / 50% / 25% Threshold Markers (32x32-Tilesheet_3)
+            var castlePanel = CreateAnchoredCard("CastleHealthPanel", rt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(660f, 82f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(castlePanel.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
 
-            var barBg = CreateAnchoredCard("CastleBarBg", castlePanel, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(620f, 28f), GamePalette.AbyssBg, GamePalette.BloodDark);
+            var barBg = CreateAnchoredCard("CastleBarBg", castlePanel, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(616f, 28f), GamePalette.AbyssBg, GamePalette.BloodDark);
             var fillGo = new GameObject("CastleHpFill", typeof(RectTransform), typeof(UnityEngine.UI.Image));
             var fillRt = fillGo.GetComponent<RectTransform>();
             fillRt.SetParent(barBg, false);
@@ -530,18 +641,17 @@ namespace BreakMyBones
             _castleReservesText.textWrappingMode = TextWrappingModes.NoWrap;
             _castleReservesPill.SetActive(false);
 
-            // 2. TOP-LEFT: Necromancer Energy Pool & Horde Counter
-            var energyPanel = CreateAnchoredCard("EnergyHudPanel", rt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -24f), new Vector2(430f, 108f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
+            // 2. TOP-LEFT: Necromancer Energy Pool & Horde Counter (32x32-Tilesheet_3)
+            var energyPanel = CreateAnchoredCard("EnergyHudPanel", rt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -24f), new Vector2(436f, 112f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(energyPanel.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
 
-            _roundBadgeText = CreateText("RoundBadge", energyPanel, "ROUND 1", 13.5f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.27f, 0.82f), new Vector2(210f, 24f));
+            _roundBadgeText = CreateText("RoundBadge", energyPanel, "ROUND 1", 20f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.80f), new Vector2(394f, 30f));
             _roundBadgeText.alignment = TextAlignmentOptions.Left;
             _roundBadgeText.textWrappingMode = TextWrappingModes.NoWrap;
 
-            _hordeCountText = CreateText("HordeCounter", energyPanel, "Skeletons: 0   •   Guards: 34", 13.5f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.75f, 0.82f), new Vector2(196f, 24f));
-            _hordeCountText.alignment = TextAlignmentOptions.Right;
-            _hordeCountText.textWrappingMode = TextWrappingModes.NoWrap;
+            _hordeCountText = null;
 
-            var eBarBg = CreateAnchoredCard("EnergyBarBg", energyPanel, new Vector2(0.5f, 0.44f), new Vector2(0.5f, 0.44f), Vector2.zero, new Vector2(394f, 30f), GamePalette.AbyssBg, GamePalette.NecroCyanDim);
+            var eBarBg = CreateAnchoredCard("EnergyBarBg", energyPanel, new Vector2(0.5f, 0.46f), new Vector2(0.5f, 0.46f), Vector2.zero, new Vector2(394f, 28f), GamePalette.AbyssBg, GamePalette.PanelBorder);
             var eFillGo = new GameObject("EnergyFill", typeof(RectTransform), typeof(UnityEngine.UI.Image));
             var eFillRt = eFillGo.GetComponent<RectTransform>();
             eFillRt.SetParent(eBarBg, false);
@@ -553,14 +663,14 @@ namespace BreakMyBones
             _energyFill.color = GamePalette.NecroCyan;
             _energyFill.raycastTarget = false;
 
-            _energyText = CreateText("EnergyValueLabel", energyPanel, "ENERGY: 80 / 80", 17f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.15f), new Vector2(390f, 24f));
+            _energyText = CreateText("EnergyValueLabel", energyPanel, "ENERGY: 80 / 80", 19f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.17f), new Vector2(398f, 28f));
 
             // 2b. Compact Run Upgrades Toggle & Drawer below EnergyHudPanel
-            _hudUpgradesToggleBtn = CreateStyledButton("HudUpgradesToggleBtn", rt, "UPGRADES (0)", new Vector2(0f, 0f), new Vector2(184f, 32f), GamePalette.PanelDark, GamePalette.AmberGold, GamePalette.AmberGold, 13.5f);
+            _hudUpgradesToggleBtn = CreateStyledButton("HudUpgradesToggleBtn", rt, "UPGRADES (0)", new Vector2(0f, 0f), new Vector2(184f, 32f), GamePalette.PanelDark, GamePalette.PanelBorder, GamePalette.BoneIvory, 13.5f);
             var upgBtnRt = _hudUpgradesToggleBtn.transform.parent.GetComponent<RectTransform>();
             upgBtnRt.anchorMin = upgBtnRt.anchorMax = new Vector2(0f, 1f);
             upgBtnRt.pivot = new Vector2(0f, 1f);
-            upgBtnRt.anchoredPosition = new Vector2(28f, -142f);
+            upgBtnRt.anchoredPosition = new Vector2(28f, -146f);
             _hudUpgradesToggleLabel = _hudUpgradesToggleBtn.GetComponentInChildren<TextMeshProUGUI>();
             _hudUpgradesToggleBtn.onClick.AddListener(() =>
             {
@@ -570,70 +680,177 @@ namespace BreakMyBones
             });
             upgBtnRt.gameObject.SetActive(false);
 
-            var drawerRt = CreateAnchoredCard("HudUpgradesDrawer", rt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -180f), new Vector2(380f, 440f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.96f), GamePalette.AmberGold);
+            var drawerRt = CreateAnchoredCard("HudUpgradesDrawer", rt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -184f), new Vector2(440f, 540f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.96f), GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(drawerRt.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
             _hudUpgradesDrawer = drawerRt.gameObject;
-            CreateText("DrawerTitle", drawerRt, "ACTIVE RUN UPGRADES", 15f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.945f), new Vector2(350f, 26f));
-            _hudUpgradesListText = CreateText("DrawerList", drawerRt, "", 13.5f, GamePalette.BoneIvory, FontStyles.Normal, new Vector2(0.5f, 0.46f), new Vector2(348f, 376f));
-            _hudUpgradesListText.alignment = TextAlignmentOptions.TopLeft;
+            CreateText("DrawerTitle", drawerRt, "ACTIVE RUN UPGRADES", 18f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.955f), new Vector2(400f, 28f));
+
+            // Scrollable card list viewport
+            var scrollGo = new GameObject("UpgradesScrollView", typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(RectMask2D));
+            var scrollRt = scrollGo.GetComponent<RectTransform>();
+            scrollRt.SetParent(drawerRt, false);
+            scrollRt.anchorMin = new Vector2(0f, 0f);
+            scrollRt.anchorMax = new Vector2(1f, 1f);
+            scrollRt.offsetMin = new Vector2(16f, 16f);
+            scrollRt.offsetMax = new Vector2(-16f, -46f);
+            var scrollBg = scrollGo.GetComponent<Image>();
+            scrollBg.color = new Color(0f, 0f, 0f, 0f);
+            scrollBg.raycastTarget = true;
+
+            var contentGo = new GameObject("CardsContent", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            _hudUpgradesCardContainer = contentGo.GetComponent<RectTransform>();
+            _hudUpgradesCardContainer.SetParent(scrollRt, false);
+            _hudUpgradesCardContainer.anchorMin = new Vector2(0f, 1f);
+            _hudUpgradesCardContainer.anchorMax = new Vector2(1f, 1f);
+            _hudUpgradesCardContainer.pivot = new Vector2(0.5f, 1f);
+            _hudUpgradesCardContainer.anchoredPosition = Vector2.zero;
+            _hudUpgradesCardContainer.sizeDelta = Vector2.zero;
+
+            var vlg = contentGo.GetComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(4, 4, 4, 4);
+            vlg.spacing = 10f;
+            vlg.childAlignment = TextAnchor.UpperCenter;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+
+            var fitter = contentGo.GetComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var scroll = scrollGo.GetComponent<ScrollRect>();
+            scroll.viewport = scrollRt;
+            scroll.content = _hudUpgradesCardContainer;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.scrollSensitivity = 28f;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+
+            var emptyLbl = CreateText("EmptyLabel", scrollRt, "No run upgrades selected yet.\nClear Castle Tiers to draft upgrades.", 16f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.5f), new Vector2(360f, 80f));
+            _hudUpgradesEmptyLabel = emptyLbl.gameObject;
             _hudUpgradesDrawer.SetActive(false);
 
-            // 3. TOP-RIGHT: Currency Badges + Tactical Camera / Retreat / Pause Buttons
-            var rightPanel = CreateAnchoredCard("RightHudPanel", rt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -24f), new Vector2(430f, 108f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
+            // 3. TOP-RIGHT: Compact Currency Panel ONLY (Map & End Round buttons removed)
+            var rightPanel = CreateAnchoredCard("RightHudPanel", rt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -24f), new Vector2(416f, 66f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(rightPanel.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
 
-            _hudBoneBadge = CreateCurrencyBadge(rightPanel, "BoneBadge", new Vector2(-108f, 24f), RuntimeSpriteFactory.BoneSprite, GamePalette.BoneIvory, "BONES", out _hudBoneText);
-            _hudSoulBadge = CreateCurrencyBadge(rightPanel, "SoulBadge", new Vector2(100f, 24f), RuntimeSpriteFactory.SoulOrbSprite, GamePalette.SoulViolet, "SOULS", out _hudSoulText);
+            // Subtle vertical divider between Bones and Souls
+            var curDividerGo = new GameObject("CurrencyDivider", typeof(RectTransform), typeof(Image));
+            var curDivRt = curDividerGo.GetComponent<RectTransform>();
+            curDivRt.SetParent(rightPanel, false);
+            curDivRt.anchorMin = curDivRt.anchorMax = new Vector2(0.5f, 0.5f);
+            curDivRt.pivot = new Vector2(0.5f, 0.5f);
+            curDivRt.anchoredPosition = Vector2.zero;
+            curDivRt.sizeDelta = new Vector2(2f, 34f);
+            var curDivImg = curDividerGo.GetComponent<Image>();
+            curDivImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+            curDivImg.color = new Color(0.55f, 0.53f, 0.48f, 0.45f);
+            curDivImg.raycastTarget = false;
 
-            var zoomBtn = CreateStyledButton("ZoomOverviewBtn", rightPanel, "Map (Tab)", new Vector2(-132f, -28f), new Vector2(130f, 36f), GamePalette.PanelMid, GamePalette.PanelBorder, GamePalette.TextPrimary, 15f);
-            zoomBtn.onClick.AddListener(() =>
-            {
-                ProceduralSfx.Instance?.PlayUiClick();
-                TacticalCameraController.Instance?.ToggleOverviewZoom();
-            });
+            _hudBoneBadge = CreateCurrencyBadge(rightPanel, "BoneBadge", new Vector2(-100f, 0f), RuntimeSpriteFactory.UiBoneIcon, Color.white, "BONES", out _hudBoneText);
+            _hudSoulBadge = CreateCurrencyBadge(rightPanel, "SoulBadge", new Vector2(100f, 0f), RuntimeSpriteFactory.SoulOrbSprite, new Color(0.85f, 0.59f, 1f, 1f), "SOULS", out _hudSoulText);
 
-            var retreatBtn = CreateStyledButton("RetreatBtn", rightPanel, "End Round", new Vector2(4f, -28f), new Vector2(126f, 36f), GamePalette.BloodDark, GamePalette.BloodCrimson, GamePalette.BoneIvory, 15f);
-            retreatBtn.onClick.AddListener(() =>
+            // 3b. BOTTOM-RIGHT: End Round Doorway Button (left) + Settings Cogwheel Button (right)
+            var endRoundGo = new GameObject("HudEndRoundBtn", typeof(RectTransform), typeof(Image), typeof(Button));
+            var endRoundRt = endRoundGo.GetComponent<RectTransform>();
+            endRoundRt.SetParent(rt, false);
+            endRoundRt.anchorMin = endRoundRt.anchorMax = new Vector2(1f, 0f);
+            endRoundRt.pivot = new Vector2(1f, 0f);
+            endRoundRt.anchoredPosition = new Vector2(-94f, 22f);
+            endRoundRt.sizeDelta = new Vector2(56f, 56f);
+            var endRoundFrame = endRoundGo.GetComponent<Image>();
+            endRoundFrame.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            endRoundFrame.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            endRoundFrame.pixelsPerUnitMultiplier = 0.50f;
+            endRoundFrame.color = Color.white;
+            endRoundFrame.raycastTarget = true;
+
+            var doorGo = new GameObject("DoorIcon", typeof(RectTransform), typeof(Image));
+            var doorRt = doorGo.GetComponent<RectTransform>();
+            doorRt.SetParent(endRoundRt, false);
+            doorRt.anchorMin = doorRt.anchorMax = new Vector2(0.5f, 0.5f);
+            doorRt.anchoredPosition = Vector2.zero;
+            doorRt.sizeDelta = new Vector2(32f, 32f);
+            var doorImg = doorGo.GetComponent<Image>();
+            doorImg.sprite = RuntimeSpriteFactory.UiExitDoorwayIcon;
+            doorImg.preserveAspect = true;
+            doorImg.color = Color.white;
+            doorImg.raycastTarget = false;
+
+            var endRoundBtn = endRoundGo.GetComponent<Button>();
+            endRoundBtn.targetGraphic = endRoundFrame;
+            endRoundBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.RetreatAndEndRound();
             });
 
-            var pauseBtn = CreateStyledButton("PauseBtn", rightPanel, "Pause", new Vector2(134f, -28f), new Vector2(118f, 36f), GamePalette.PanelMid, GamePalette.PanelBorder, GamePalette.TextPrimary, 15f);
-            pauseBtn.onClick.AddListener(() =>
+            var settingsGo = new GameObject("HudSettingsBtn", typeof(RectTransform), typeof(Image), typeof(Button));
+            var settingsRt = settingsGo.GetComponent<RectTransform>();
+            settingsRt.SetParent(rt, false);
+            settingsRt.anchorMin = settingsRt.anchorMax = new Vector2(1f, 0f);
+            settingsRt.pivot = new Vector2(1f, 0f);
+            settingsRt.anchoredPosition = new Vector2(-28f, 22f);
+            settingsRt.sizeDelta = new Vector2(56f, 56f);
+            var settingsFrame = settingsGo.GetComponent<Image>();
+            settingsFrame.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            settingsFrame.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            settingsFrame.pixelsPerUnitMultiplier = 0.50f;
+            settingsFrame.color = Color.white;
+            settingsFrame.raycastTarget = true;
+
+            var cogGo = new GameObject("CogIcon", typeof(RectTransform), typeof(Image));
+            var cogRt = cogGo.GetComponent<RectTransform>();
+            cogRt.SetParent(settingsRt, false);
+            cogRt.anchorMin = cogRt.anchorMax = new Vector2(0.5f, 0.5f);
+            cogRt.anchoredPosition = Vector2.zero;
+            cogRt.sizeDelta = new Vector2(32f, 32f);
+            var cogImg = cogGo.GetComponent<Image>();
+            cogImg.sprite = RuntimeSpriteFactory.UiSettingsCogIcon;
+            cogImg.preserveAspect = true;
+            cogImg.color = Color.white;
+            cogImg.raycastTarget = false;
+
+            var settingsBtn = settingsGo.GetComponent<Button>();
+            settingsBtn.targetGraphic = settingsFrame;
+            settingsBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.TogglePause();
             });
 
-            // 4. Milestone Banner (below Castle HP & Reserves badges)
-            var bannerCard = CreateAnchoredCard("MilestoneBanner", rt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -140f), new Vector2(960f, 48f), GamePalette.WithAlpha(GamePalette.AbyssBg, 0.92f), GamePalette.SoulViolet);
-            _milestoneBannerGroup = bannerCard.gameObject.AddComponent<CanvasGroup>();
-            _milestoneBannerText = CreateText("MilestoneLabel", bannerCard, "", 17f, GamePalette.SoulViolet, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(920f, 36f));
+            // 4. Frameless floating Milestone Banner (no background box, fades while rising)
+            var bannerGo = new GameObject("MilestoneBanner", typeof(RectTransform), typeof(CanvasGroup));
+            var bannerRt = bannerGo.GetComponent<RectTransform>();
+            bannerRt.SetParent(rt, false);
+            bannerRt.anchorMin = bannerRt.anchorMax = new Vector2(0.5f, 1f);
+            bannerRt.pivot = new Vector2(0.5f, 1f);
+            bannerRt.anchoredPosition = new Vector2(0f, -155f);
+            bannerRt.sizeDelta = new Vector2(1100f, 54f);
+            _milestoneBannerGroup = bannerGo.GetComponent<CanvasGroup>();
+            _milestoneBannerGroup.blocksRaycasts = false;
+            _milestoneBannerText = CreateText("MilestoneLabel", bannerRt, "", 23f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(1080f, 48f));
             _milestoneBannerText.textWrappingMode = TextWrappingModes.NoWrap;
-            bannerCard.gameObject.SetActive(false);
+            _milestoneBannerText.outlineWidth = 0.22f;
+            _milestoneBannerText.outlineColor = new Color32(10, 10, 14, 235);
+            bannerGo.SetActive(false);
 
-            // 5. Bottom Skeleton Selection Card Bar (1 / 2 / 3 / 4 / 5)
+            // 5. Bottom Skeleton Selection Card Bar (1 / 2 / 3 / 4 / 5) — Bottom hint bar removed
             BuildSummonCardBar(rt);
-
-            // 6. Bottom subtle tactical controls bar
-            var hintBar = CreateAnchoredCard("BottomHintBar", rt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 16f), new Vector2(1140f, 36f), GamePalette.WithAlpha(GamePalette.AbyssBg, 0.86f), GamePalette.PanelBorder);
-            CreateText("HintText", hintBar,
-                "1 - 5: Select Unit   •   Left Click / Hold on Outer Ring: Summon   •   Scroll: Zoom   •   Right Drag / WASD: Pan",
-                15f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.5f), new Vector2(1100f, 26f));
         }
 
         private void BuildSummonCardBar(RectTransform hudRoot)
         {
             _summonCards.Clear();
 
-            var dock = CreateAnchoredCard(
-                "SummonCardBar",
-                hudRoot,
-                new Vector2(0.5f, 0f),
-                new Vector2(0.5f, 0f),
-                new Vector2(0f, 62f),
-                new Vector2(760f, 132f),
-                GamePalette.WithAlpha(GamePalette.AbyssBg, 0.84f),
-                GamePalette.PanelBorder);
+            // Invisible floating container (no outer dock box)
+            var dock = new GameObject("SummonCardBar", typeof(RectTransform)).GetComponent<RectTransform>();
+            dock.SetParent(hudRoot, false);
+            dock.anchorMin = dock.anchorMax = new Vector2(0.5f, 0f);
+            dock.pivot = new Vector2(0.5f, 0f);
+            dock.anchoredPosition = new Vector2(0f, 24f);
+            dock.sizeDelta = new Vector2(760f, 132f);
 
             var run = GameRunManager.Instance != null ? GameRunManager.Instance : FindAnyObjectByType<GameRunManager>();
             float[] xOffsets = { -296f, -148f, 0f, 148f, 296f };
@@ -648,85 +865,82 @@ namespace BreakMyBones
                     AccentColor = GamePalette.NecroCyan
                 };
 
-                var borderGo = new GameObject($"SummonCard_{info.DisplayName}", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
+                var borderGo = new GameObject($"SummonCard_{info.DisplayName}", typeof(RectTransform), typeof(Image), typeof(Button));
                 var cardRt = borderGo.GetComponent<RectTransform>();
                 cardRt.SetParent(dock, false);
                 cardRt.anchorMin = cardRt.anchorMax = new Vector2(0.5f, 0.5f);
                 cardRt.pivot = new Vector2(0.5f, 0.5f);
                 cardRt.anchoredPosition = new Vector2(xOffsets[i], 0f);
-                cardRt.sizeDelta = new Vector2(136f, 114f);
+                cardRt.sizeDelta = new Vector2(136f, 124f);
 
-                var outerImg = borderGo.GetComponent<UnityEngine.UI.Image>();
-                outerImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
-                outerImg.color = GamePalette.PanelBorder;
+                var outerImg = borderGo.GetComponent<Image>();
+                outerImg.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+                outerImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+                outerImg.pixelsPerUnitMultiplier = 0.50f;
+                outerImg.color = Color.white;
+                outerImg.raycastTarget = true;
 
-                var innerGo = new GameObject("Inner", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-                var innerRt = innerGo.GetComponent<RectTransform>();
-                innerRt.SetParent(cardRt, false);
-                StretchFull(innerRt, padding: 3f);
-                var innerImg = innerGo.GetComponent<UnityEngine.UI.Image>();
-                innerImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
-                innerImg.color = GamePalette.PanelDark;
-                innerImg.raycastTarget = false;
+                // Thin hollow white outline shown ONLY on the selected card
+                var selectedOutline = CreateHollowSelectionOutline(cardRt, 136f, 124f, 2f, Color.white);
+                selectedOutline.SetActive(false);
 
-                // Top-left hotkey pill [1] [2] [3]
-                var hkPill = CreateAnchoredCard("HotkeyPill", cardRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(8f, -8f), new Vector2(24f, 22f), GamePalette.AbyssBg, GamePalette.PanelBorder);
-                hkPill.GetComponent<UnityEngine.UI.Image>().raycastTarget = false;
-                var hkText = CreateText("HotkeyText", hkPill, info.HotkeyLabel, 13f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(20f, 20f));
+                // Top-left hotkey label [1]..[5] (inset cleanly inside frame)
+                var hkText = CreateText("HotkeyText", cardRt, info.HotkeyLabel, 19f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.18f, 0.82f), new Vector2(28f, 26f));
 
-                // Top-right energy cost label
-                var costText = CreateText("CostText", cardRt, "10", 15f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.76f, 0.84f), new Vector2(54f, 22f));
+                // Top-right bold white energy cost label (inset cleanly inside frame)
+                var costText = CreateText("CostText", cardRt, "10", 21f, Color.white, FontStyles.Bold, new Vector2(0.72f, 0.82f), new Vector2(46f, 26f));
                 costText.alignment = TextAlignmentOptions.Right;
 
-                // Center unit portrait from Aseprite archetype
-                var portraitGo = new GameObject("Portrait", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+                // Center unit portrait (shadowless + larger to fill card)
+                var portraitGo = new GameObject("Portrait", typeof(RectTransform), typeof(Image));
                 var portraitRt = portraitGo.GetComponent<RectTransform>();
                 portraitRt.SetParent(cardRt, false);
                 portraitRt.anchorMin = portraitRt.anchorMax = new Vector2(0.5f, 0.52f);
                 portraitRt.pivot = new Vector2(0.5f, 0.5f);
-                portraitRt.sizeDelta = new Vector2(58f, 58f);
-                var portraitImg = portraitGo.GetComponent<UnityEngine.UI.Image>();
+                portraitRt.sizeDelta = new Vector2(82f, 82f);
+                var portraitImg = portraitGo.GetComponent<Image>();
                 portraitImg.preserveAspect = true;
                 portraitImg.raycastTarget = false;
-                Sprite previewSprite = info.Archetype != null && info.Archetype.idleClip != null && info.Archetype.idleClip.frames != null && info.Archetype.idleClip.frames.Length > 0
-                    ? info.Archetype.idleClip.frames[0]
-                    : RuntimeSpriteFactory.BoneSprite;
-                portraitImg.sprite = previewSprite;
+                Sprite previewSprite = info.Archetype != null
+                    ? SkillTreeCanvasController.ResolveUnitSprite(info.Archetype.unitId)
+                    : null;
+                portraitImg.sprite = previewSprite != null ? previewSprite : RuntimeSpriteFactory.UiBoneIcon;
 
-                // Bottom unit name
-                var nameText = CreateText("UnitName", cardRt, info.DisplayName, 14f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.14f), new Vector2(132f, 22f));
+                // Bottom unit name (larger + bold)
+                var nameText = CreateText("UnitName", cardRt, info.DisplayName, 18f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.145f), new Vector2(120f, 26f));
 
                 // Shared Cooldown overlay (vertical fill from bottom + countdown seconds)
-                var cdGo = new GameObject("CooldownOverlay", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+                var cdGo = new GameObject("CooldownOverlay", typeof(RectTransform), typeof(Image));
                 var cdRt = cdGo.GetComponent<RectTransform>();
                 cdRt.SetParent(cardRt, false);
-                StretchFull(cdRt, padding: 3f);
-                var cdImg = cdGo.GetComponent<UnityEngine.UI.Image>();
+                StretchFull(cdRt, padding: 6f);
+                var cdImg = cdGo.GetComponent<Image>();
                 cdImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
                 cdImg.color = new Color(0.04f, 0.05f, 0.09f, 0.74f);
-                cdImg.type = UnityEngine.UI.Image.Type.Filled;
-                cdImg.fillMethod = UnityEngine.UI.Image.FillMethod.Vertical;
-                cdImg.fillOrigin = (int)UnityEngine.UI.Image.OriginVertical.Bottom;
+                cdImg.type = Image.Type.Filled;
+                cdImg.fillMethod = Image.FillMethod.Vertical;
+                cdImg.fillOrigin = (int)Image.OriginVertical.Bottom;
                 cdImg.raycastTarget = false;
                 cdGo.SetActive(false);
 
-                var cdText = CreateText("CooldownText", cardRt, "", 20f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.54f), new Vector2(120f, 34f));
+                var cdText = CreateText("CooldownText", cardRt, "", 20f, Color.white, FontStyles.Normal, new Vector2(0.5f, 0.54f), new Vector2(120f, 34f));
                 cdText.gameObject.SetActive(false);
 
-                // Locked overlay badge
-                var lockGo = new GameObject("LockedBadge", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+                // Locked padlock overlay badge
+                var lockGo = new GameObject("LockedBadge", typeof(RectTransform), typeof(Image));
                 var lockRt = lockGo.GetComponent<RectTransform>();
                 lockRt.SetParent(cardRt, false);
-                lockRt.anchorMin = lockRt.anchorMax = new Vector2(0.5f, 0.52f);
-                lockRt.sizeDelta = new Vector2(102f, 24f);
-                var lockImg = lockGo.GetComponent<UnityEngine.UI.Image>();
-                lockImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
-                lockImg.color = GamePalette.WithAlpha(GamePalette.AbyssBg, 0.90f);
+                lockRt.anchorMin = lockRt.anchorMax = new Vector2(0.5f, 0.54f);
+                lockRt.sizeDelta = new Vector2(34f, 34f);
+                var lockImg = lockGo.GetComponent<Image>();
+                lockImg.sprite = RuntimeSpriteFactory.UiPadlockIcon;
+                lockImg.preserveAspect = true;
+                lockImg.color = Color.white;
                 lockImg.raycastTarget = false;
-                CreateText("LockedTxt", lockRt, "LOCKED", 12f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(96f, 20f));
 
-                var btn = borderGo.GetComponent<UnityEngine.UI.Button>();
-                btn.targetGraphic = innerImg;
+                var btn = borderGo.GetComponent<Button>();
+                btn.targetGraphic = outerImg;
+                btn.transition = Selectable.Transition.None;
                 int capturedIndex = i;
                 btn.onClick.AddListener(() =>
                 {
@@ -737,7 +951,7 @@ namespace BreakMyBones
                         if (camCtrl != null)
                         {
                             Vector2 worldCenter = camCtrl.transform.position;
-                            VfxPoolManager.Instance?.SpawnFloatingText(worldCenter, "Unlock in Skill Tree!", GamePalette.AmberGold, 0.9f);
+                            VfxPoolManager.Instance?.SpawnFloatingText(worldCenter, "Unlock in Skill Tree!", GamePalette.BoneIvory, 0.9f);
                         }
                     }
                 });
@@ -747,7 +961,7 @@ namespace BreakMyBones
                     Index = i,
                     Rect = cardRt,
                     OuterBorder = outerImg,
-                    InnerFill = innerImg,
+                    SelectedOutline = selectedOutline,
                     Portrait = portraitImg,
                     CooldownOverlay = cdImg,
                     CooldownText = cdText,
@@ -759,6 +973,36 @@ namespace BreakMyBones
                     BaseY = 0f
                 });
             }
+        }
+
+        private static GameObject CreateHollowSelectionOutline(RectTransform parent, float width, float height, float thickness, Color color)
+        {
+            var container = new GameObject("SelectedOutline", typeof(RectTransform));
+            var rt = container.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = new Vector2(width, height);
+
+            AddOutlineBar(rt, "Top", new Vector2(0f, height * 0.5f - thickness * 0.5f), new Vector2(width, thickness), color);
+            AddOutlineBar(rt, "Bottom", new Vector2(0f, -height * 0.5f + thickness * 0.5f), new Vector2(width, thickness), color);
+            AddOutlineBar(rt, "Left", new Vector2(-width * 0.5f + thickness * 0.5f, 0f), new Vector2(thickness, height), color);
+            AddOutlineBar(rt, "Right", new Vector2(width * 0.5f - thickness * 0.5f, 0f), new Vector2(thickness, height), color);
+            return container;
+        }
+
+        private static void AddOutlineBar(RectTransform parent, string name, Vector2 pos, Vector2 size, Color color)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            var rt = go.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            var img = go.GetComponent<Image>();
+            img.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+            img.color = color;
+            img.raycastTarget = false;
         }
 
         private void UpdateSummonCardCooldowns()
@@ -828,32 +1072,32 @@ namespace BreakMyBones
 
                 if (w.Portrait != null)
                 {
-                    Sprite previewSprite = info.Archetype != null && info.Archetype.idleClip != null && info.Archetype.idleClip.frames != null && info.Archetype.idleClip.frames.Length > 0
-                        ? info.Archetype.idleClip.frames[0]
-                        : RuntimeSpriteFactory.BoneSprite;
-                    w.Portrait.sprite = previewSprite;
+                    Sprite previewSprite = info.Archetype != null
+                        ? SkillTreeCanvasController.ResolveUnitSprite(info.Archetype.unitId)
+                        : null;
+                    w.Portrait.sprite = previewSprite != null ? previewSprite : RuntimeSpriteFactory.UiBoneIcon;
                     w.Portrait.color = unlocked
-                        ? (affordable ? Color.white : new Color(0.68f, 0.72f, 0.78f, 0.90f))
-                        : new Color(0.16f, 0.18f, 0.22f, 0.75f);
+                        ? (affordable ? Color.white : new Color(0.65f, 0.65f, 0.68f, 0.85f))
+                        : new Color(0.18f, 0.18f, 0.20f, 0.55f);
                 }
 
                 if (w.LockedBadge != null) w.LockedBadge.SetActive(!unlocked);
 
                 w.Rect.anchoredPosition = new Vector2(w.Rect.anchoredPosition.x, selected ? w.BaseY + 10f : w.BaseY);
-                w.OuterBorder.color = selected
-                    ? info.AccentColor
-                    : (unlocked ? GamePalette.PanelBorder : GamePalette.WithAlpha(GamePalette.PanelBorder, 0.42f));
-                w.InnerFill.color = !unlocked
-                    ? GamePalette.WithAlpha(GamePalette.AbyssBg, 0.92f)
-                    : (selected ? GamePalette.PanelMid : GamePalette.PanelDark);
+                if (w.OuterBorder != null)
+                {
+                    w.OuterBorder.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+                    w.OuterBorder.color = Color.white;
+                }
+                if (w.SelectedOutline != null) w.SelectedOutline.SetActive(selected);
 
-                w.HotkeyLabel.color = selected ? info.AccentColor : (unlocked ? GamePalette.BoneIvory : GamePalette.TextMuted);
+                w.HotkeyLabel.color = selected ? Color.white : (unlocked ? GamePalette.BoneIvory : GamePalette.TextMuted);
                 w.NameLabel.color = unlocked ? (selected ? Color.white : GamePalette.BoneIvory) : GamePalette.TextMuted;
 
                 if (unlocked)
                 {
-                    w.CostLabel.text = $"{cost:0} EN";
-                    w.CostLabel.color = affordable ? info.AccentColor : GamePalette.BloodCrimson;
+                    w.CostLabel.text = $"{cost:0}";
+                    w.CostLabel.color = affordable ? Color.white : GamePalette.TextMuted;
                 }
                 else
                 {
@@ -865,198 +1109,497 @@ namespace BreakMyBones
 
         private RectTransform CreateCurrencyBadge(RectTransform parent, string name, Vector2 pos, Sprite iconSprite, Color accent, string caption, out TextMeshProUGUI valueLabel)
         {
-            var badge = CreateCard(name, parent, new Vector2(0.5f, 0.5f), new Vector2(188f, 42f), GamePalette.AbyssBg, GamePalette.PanelBorder);
+            var badge = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+            badge.SetParent(parent, false);
+            badge.anchorMin = badge.anchorMax = new Vector2(0.5f, 0.5f);
+            badge.pivot = new Vector2(0.5f, 0.5f);
             badge.anchoredPosition = pos;
+            badge.sizeDelta = new Vector2(188f, 46f);
 
             var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
             var iconRt = iconGo.GetComponent<RectTransform>();
             iconRt.SetParent(badge, false);
             iconRt.anchorMin = iconRt.anchorMax = new Vector2(0f, 0.5f);
-            iconRt.anchoredPosition = new Vector2(24f, 0f);
-            iconRt.sizeDelta = new Vector2(26f, 26f);
+            iconRt.anchoredPosition = new Vector2(20f, 0f);
+            iconRt.sizeDelta = new Vector2(28f, 28f);
             var img = iconGo.GetComponent<UnityEngine.UI.Image>();
             img.sprite = iconSprite;
             img.preserveAspect = true;
             img.raycastTarget = false;
 
-            var cap = CreateText("Caption", badge, caption, 13f, GamePalette.TextMuted, FontStyles.Bold, new Vector2(0.42f, 0.5f), new Vector2(70f, 24f));
+            var cap = CreateText("Caption", badge, caption, 17f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Bold, new Vector2(0.43f, 0.5f), new Vector2(76f, 26f));
             cap.alignment = TextAlignmentOptions.Left;
 
-            valueLabel = CreateText("Value", badge, "0", 22f, accent, FontStyles.Bold, new Vector2(0.76f, 0.5f), new Vector2(76f, 30f));
+            valueLabel = CreateText("Value", badge, "0", 24f, accent, FontStyles.Bold, new Vector2(0.78f, 0.5f), new Vector2(80f, 32f));
             valueLabel.alignment = TextAlignmentOptions.Right;
             return badge;
         }
 
+        private void BuildRoundSummaryScreen(RectTransform parent)
+        {
+            _roundSummaryScreen = CreatePanel("RoundSummaryScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.86f), stretchFull: true);
+            var root = _roundSummaryScreen.GetComponent<RectTransform>();
+
+            var window = new GameObject("RoundSummaryWindow", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            window.SetParent(root, false);
+            window.anchorMin = window.anchorMax = new Vector2(0.5f, 0.5f);
+            window.pivot = new Vector2(0.5f, 0.5f);
+            window.anchoredPosition = Vector2.zero;
+            window.sizeDelta = new Vector2(980f, 740f);
+            var winImg = window.GetComponent<Image>();
+            winImg.sprite = RuntimeSpriteFactory.DarkAgesTitleBox;
+            winImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            winImg.pixelsPerUnitMultiplier = 0.45f;
+            winImg.color = Color.white;
+
+            _rsTitleText = CreateText("RsTitle", window, "ROUND 1 SUMMARY", 40f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Bold, new Vector2(0.5f, 0.90f), new Vector2(880f, 52f));
+            _rsTitleText.fontSize = 46f;
+
+            var divGo = new GameObject("RsDivider", typeof(RectTransform), typeof(Image));
+            var divRt = divGo.GetComponent<RectTransform>();
+            divRt.SetParent(window, false);
+            divRt.anchorMin = divRt.anchorMax = new Vector2(0.5f, 0.84f);
+            divRt.pivot = new Vector2(0.5f, 0.5f);
+            divRt.sizeDelta = new Vector2(860f, 2f);
+            var divImg = divGo.GetComponent<Image>();
+            divImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+            divImg.color = new Color(0.50f, 0.48f, 0.44f, 0.65f);
+            divImg.raycastTarget = false;
+
+            // Top Metric Strip (5 cards across 880px)
+            float[] cardX = { -356f, -184f, -12f, 160f, 342f };
+            float[] cardW = { 160f, 160f, 160f, 160f, 184f };
+
+            var tierCard = CreateDarkAgesMetricBox(window, "TierBox", new Vector2(cardX[0], 210f), new Vector2(cardW[0], 98f));
+            CreateText("Cap", tierCard, "TIER", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.5f, 0.77f), new Vector2(140f, 22f));
+            _rsTierValue = CreateText("Val", tierCard, "Tier 1", 26f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.44f), new Vector2(146f, 34f));
+            _rsTierSubText = CreateText("Sub", tierCard, "", 12f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.18f), new Vector2(146f, 18f));
+
+            var timeCard = CreateDarkAgesMetricBox(window, "TimeBox", new Vector2(cardX[1], 210f), new Vector2(cardW[1], 98f));
+            CreateText("Cap", timeCard, "TIME", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.5f, 0.77f), new Vector2(140f, 22f));
+            _rsDurationValue = CreateText("Val", timeCard, "00:00", 26f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.38f), new Vector2(146f, 34f));
+
+            var killsCard = CreateDarkAgesMetricBox(window, "KillsBox", new Vector2(cardX[2], 210f), new Vector2(cardW[2], 98f));
+            CreateText("Cap", killsCard, "SLAIN", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.5f, 0.77f), new Vector2(140f, 22f));
+            _rsKillsValue = CreateText("Val", killsCard, "0", 26f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.38f), new Vector2(146f, 34f));
+
+            var dmgCard = CreateDarkAgesMetricBox(window, "DamageBox", new Vector2(cardX[3], 210f), new Vector2(cardW[3], 98f));
+            CreateText("Cap", dmgCard, "DAMAGE", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.5f, 0.77f), new Vector2(140f, 22f));
+            _rsDamageValue = CreateText("Val", dmgCard, "0", 26f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.38f), new Vector2(146f, 34f));
+
+            var earnedCard = CreateDarkAgesMetricBox(window, "EarnedBox", new Vector2(cardX[4], 210f), new Vector2(cardW[4], 98f));
+            CreateText("Cap", earnedCard, "EARNED", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.5f, 0.79f), new Vector2(160f, 22f));
+
+            var bIconGo = new GameObject("BoneIcon", typeof(RectTransform), typeof(Image));
+            var bIconRt = bIconGo.GetComponent<RectTransform>();
+            bIconRt.SetParent(earnedCard, false);
+            bIconRt.anchorMin = bIconRt.anchorMax = new Vector2(0.24f, 0.46f);
+            bIconRt.sizeDelta = new Vector2(20f, 20f);
+            var bIconImg = bIconGo.GetComponent<Image>();
+            bIconImg.sprite = RuntimeSpriteFactory.UiBoneIcon;
+            bIconImg.preserveAspect = true;
+            bIconImg.raycastTarget = false;
+            _rsBonesValue = CreateText("BonesVal", earnedCard, "+0", 20f, Color.white, FontStyles.Bold, new Vector2(0.62f, 0.46f), new Vector2(96f, 26f));
+            _rsBonesValue.alignment = TextAlignmentOptions.Left;
+
+            var sIconGo = new GameObject("SoulIcon", typeof(RectTransform), typeof(Image));
+            var sIconRt = sIconGo.GetComponent<RectTransform>();
+            sIconRt.SetParent(earnedCard, false);
+            sIconRt.anchorMin = sIconRt.anchorMax = new Vector2(0.24f, 0.20f);
+            sIconRt.sizeDelta = new Vector2(20f, 20f);
+            var sIconImg = sIconGo.GetComponent<Image>();
+            sIconImg.sprite = RuntimeSpriteFactory.SoulOrbSprite;
+            sIconImg.preserveAspect = true;
+            sIconImg.raycastTarget = false;
+            _rsSoulsValue = CreateText("SoulsVal", earnedCard, "+0", 20f, new Color(0.85f, 0.59f, 1f, 1f), FontStyles.Bold, new Vector2(0.62f, 0.20f), new Vector2(96f, 26f));
+            _rsSoulsValue.alignment = TextAlignmentOptions.Left;
+
+            // Army Breakdown Box
+            var tableBox = CreateDarkAgesMetricBox(window, "UnitBreakdownBox", new Vector2(0f, -52f), new Vector2(880f, 354f));
+
+            var hdrUnit = CreateText("HdrUnit", tableBox, "UNIT", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.18f, 0.90f), new Vector2(220f, 26f));
+            hdrUnit.alignment = TextAlignmentOptions.Left;
+            CreateText("HdrSum", tableBox, "SUMMONED", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.45f, 0.90f), new Vector2(140f, 26f));
+            CreateText("HdrDmg", tableBox, "DAMAGE", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.64f, 0.90f), new Vector2(150f, 26f));
+            CreateText("HdrShare", tableBox, "SHARE", 15f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.85f, 0.90f), new Vector2(180f, 26f));
+
+            var hdrLine = new GameObject("HdrLine", typeof(RectTransform), typeof(Image));
+            var hrt = hdrLine.GetComponent<RectTransform>();
+            hrt.SetParent(tableBox, false);
+            hrt.anchorMin = hrt.anchorMax = new Vector2(0.5f, 0.845f);
+            hrt.sizeDelta = new Vector2(820f, 2f);
+            var himg = hdrLine.GetComponent<Image>();
+            himg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+            himg.color = new Color(0.42f, 0.40f, 0.36f, 0.55f);
+            himg.raycastTarget = false;
+
+            var rowsGo = new GameObject("UnitRows", typeof(RectTransform), typeof(VerticalLayoutGroup));
+            _rsUnitRowsContainer = rowsGo.GetComponent<RectTransform>();
+            _rsUnitRowsContainer.SetParent(tableBox, false);
+            _rsUnitRowsContainer.anchorMin = new Vector2(0.5f, 0.5f);
+            _rsUnitRowsContainer.anchorMax = new Vector2(0.5f, 0.5f);
+            _rsUnitRowsContainer.pivot = new Vector2(0.5f, 1f);
+            _rsUnitRowsContainer.anchoredPosition = new Vector2(0f, 114f);
+            _rsUnitRowsContainer.sizeDelta = new Vector2(832f, 276f);
+            var rlg = rowsGo.GetComponent<VerticalLayoutGroup>();
+            rlg.spacing = 4f;
+            rlg.childAlignment = TextAnchor.UpperCenter;
+            rlg.childControlWidth = true;
+            rlg.childControlHeight = false;
+            rlg.childForceExpandWidth = true;
+            rlg.childForceExpandHeight = false;
+
+            var emptyUnits = CreateText("EmptyUnits", tableBox, "No skeletons were summoned this round.", 19f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.44f), new Vector2(600f, 40f));
+            _rsEmptyUnitsLabel = emptyUnits.gameObject;
+
+            // Bottom Action Buttons (3 Dark Ages framed classic hover buttons)
+            CreateRoundSummaryButton("RsSkillTreeBtn", window, "SKILL TREE", new Vector2(-290f, -296f), () =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                GameRunManager.Instance?.OpenSkillTreeAfterRound();
+            });
+            CreateRoundSummaryButton("RsNextRoundBtn", window, "NEXT ROUND", new Vector2(0f, -296f), () =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                GameRunManager.Instance?.StartNewRound();
+            });
+            CreateRoundSummaryButton("RsMainMenuBtn", window, "MAIN MENU", new Vector2(290f, -296f), () =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                GameRunManager.Instance?.EnterTitleState();
+            });
+
+            _roundSummaryScreen.SetActive(false);
+        }
+
+        private static RectTransform CreateDarkAgesMetricBox(RectTransform parent, string name, Vector2 pos, Vector2 size)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            var rt = go.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            var img = go.GetComponent<Image>();
+            img.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            img.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            img.pixelsPerUnitMultiplier = 0.50f;
+            img.color = Color.white;
+            img.raycastTarget = false;
+            return rt;
+        }
+
+        private static void CreateRoundSummaryButton(string name, RectTransform parent, string labelText, Vector2 pos, Action onClick)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button), typeof(ClassicMenuButton));
+            var rt = go.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = new Vector2(256f, 62f);
+
+            var bg = go.GetComponent<Image>();
+            bg.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            bg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            bg.pixelsPerUnitMultiplier = 0.50f;
+            bg.color = Color.white;
+
+            var lbl = CreateText("Label", rt, labelText, 24f, new Color(0.76f, 0.74f, 0.68f, 1f), FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(236f, 48f));
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = bg;
+            btn.transition = Selectable.Transition.None;
+            if (onClick != null) btn.onClick.AddListener(() => onClick());
+
+            var hover = go.GetComponent<ClassicMenuButton>();
+            hover.label = lbl;
+            hover.baseText = labelText;
+            hover.normalColor = new Color(0.76f, 0.74f, 0.68f, 1f);
+            hover.hoverColor = Color.white;
+            hover.hoverScale = 1.05f;
+        }
+
+        private void PopulateRoundSummaryScreen()
+        {
+            var s = GameRunManager.Instance != null ? GameRunManager.Instance.LastRoundSummary : default;
+
+            if (_rsTitleText != null) _rsTitleText.text = $"ROUND {s.RoundNumber} SUMMARY";
+            if (_rsTierValue != null) _rsTierValue.text = $"Tier {Mathf.Max(1, s.HighestTierReached)}";
+            if (_rsTierSubText != null) _rsTierSubText.text = s.IsNewBestTier ? "NEW BEST!" : "";
+
+            int totalSec = Mathf.Max(0, Mathf.FloorToInt(s.DurationSeconds));
+            if (_rsDurationValue != null) _rsDurationValue.text = $"{totalSec / 60:00}:{totalSec % 60:00}";
+            if (_rsKillsValue != null) _rsKillsValue.text = $"{s.GuardsSlain:N0}";
+            if (_rsDamageValue != null) _rsDamageValue.text = $"{Mathf.RoundToInt(s.TotalDamageDealt):N0}";
+            if (_rsBonesValue != null) _rsBonesValue.text = $"+{s.BonesEarned:N0}";
+            if (_rsSoulsValue != null) _rsSoulsValue.text = $"+{s.SoulOrbsEarned:N0}";
+
+            if (_rsUnitRowsContainer == null) return;
+            for (int i = _rsUnitRowsContainer.childCount - 1; i >= 0; i--)
+                Destroy(_rsUnitRowsContainer.GetChild(i).gameObject);
+
+            var stats = s.UnitStats;
+            bool hasRows = stats != null && stats.Length > 0;
+            if (_rsEmptyUnitsLabel != null) _rsEmptyUnitsLabel.SetActive(!hasRows);
+            if (!hasRows) return;
+
+            float totalDmg = 0f;
+            for (int i = 0; i < stats.Length; i++) totalDmg += stats[i].DamageDealt;
+            if (totalDmg <= 0.01f) totalDmg = 1f;
+
+            for (int i = 0; i < stats.Length; i++)
+            {
+                var st = stats[i];
+                float share = Mathf.Clamp01(st.DamageDealt / totalDmg);
+
+                var rowGo = new GameObject($"UnitRow_{st.UnitId}", typeof(RectTransform));
+                var rowRt = rowGo.GetComponent<RectTransform>();
+                rowRt.SetParent(_rsUnitRowsContainer, false);
+                rowRt.sizeDelta = new Vector2(832f, 52f);
+
+                // Subtle alternating strip
+                if (i % 2 == 1)
+                {
+                    var rowBg = rowGo.AddComponent<Image>();
+                    rowBg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+                    rowBg.color = new Color(1f, 1f, 1f, 0.035f);
+                    rowBg.raycastTarget = false;
+                }
+
+                // Shadowless portrait
+                var pGo = new GameObject("Portrait", typeof(RectTransform), typeof(Image));
+                var pRt = pGo.GetComponent<RectTransform>();
+                pRt.SetParent(rowRt, false);
+                pRt.anchorMin = pRt.anchorMax = new Vector2(0.055f, 0.5f);
+                pRt.sizeDelta = new Vector2(44f, 44f);
+                var pImg = pGo.GetComponent<Image>();
+                Sprite unitSp = SkillTreeCanvasController.ResolveUnitSprite(st.UnitId);
+                pImg.sprite = unitSp != null ? unitSp : RuntimeSpriteFactory.UiBoneIcon;
+                pImg.preserveAspect = true;
+                pImg.raycastTarget = false;
+
+                var nameTxt = CreateText("Name", rowRt, st.DisplayName, 20f, Color.white, FontStyles.Bold, new Vector2(0.22f, 0.5f), new Vector2(200f, 32f));
+                nameTxt.alignment = TextAlignmentOptions.Left;
+
+                CreateText("Summoned", rowRt, $"x{st.SummonedCount}", 20f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Bold, new Vector2(0.45f, 0.5f), new Vector2(120f, 32f));
+                CreateText("Damage", rowRt, $"{Mathf.RoundToInt(st.DamageDealt):N0}", 20f, Color.white, FontStyles.Bold, new Vector2(0.64f, 0.5f), new Vector2(140f, 32f));
+
+                // Share bar + percentage
+                var barTrackGo = new GameObject("ShareTrack", typeof(RectTransform), typeof(Image));
+                var barTrackRt = barTrackGo.GetComponent<RectTransform>();
+                barTrackRt.SetParent(rowRt, false);
+                barTrackRt.anchorMin = barTrackRt.anchorMax = new Vector2(0.81f, 0.5f);
+                barTrackRt.sizeDelta = new Vector2(106f, 12f);
+                var trackImg = barTrackGo.GetComponent<Image>();
+                trackImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+                trackImg.color = new Color(0.18f, 0.18f, 0.20f, 0.90f);
+                trackImg.raycastTarget = false;
+
+                var barFillGo = new GameObject("ShareFill", typeof(RectTransform), typeof(Image));
+                var barFillRt = barFillGo.GetComponent<RectTransform>();
+                barFillRt.SetParent(barTrackRt, false);
+                barFillRt.anchorMin = new Vector2(0f, 0f);
+                barFillRt.anchorMax = new Vector2(share, 1f);
+                barFillRt.offsetMin = Vector2.zero;
+                barFillRt.offsetMax = Vector2.zero;
+                var fillImg = barFillGo.GetComponent<Image>();
+                fillImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+                fillImg.color = new Color(0.92f, 0.90f, 0.85f, 0.95f);
+                fillImg.raycastTarget = false;
+
+                var pctTxt = CreateText("Pct", rowRt, $"{Mathf.RoundToInt(share * 100f)}%", 18f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Bold, new Vector2(0.935f, 0.5f), new Vector2(68f, 28f));
+                pctTxt.alignment = TextAlignmentOptions.Right;
+            }
+        }
+
         private void BuildSkillTreeScreen(RectTransform parent)
         {
-            _skillTreeScreen = CreatePanel("SkillTreeScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.92f), stretchFull: true);
+            _skillTreeScreen = CreatePanel("SkillTreeScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.94f), stretchFull: true);
             var root = _skillTreeScreen.GetComponent<RectTransform>();
 
-            // Large 86% screen container (1660 x 930)
-            var window = CreateCard("SkillTreeWindow", root, new Vector2(0.5f, 0.5f), new Vector2(1660f, 930f), GamePalette.PanelDark, GamePalette.PanelBorder);
+            // Large container framed with Dark Ages UI ornate border (1680 x 940)
+            var window = CreateCard("SkillTreeWindow", root, new Vector2(0.5f, 0.5f), new Vector2(1680f, 940f), GamePalette.PanelDark, GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(window.gameObject, RuntimeSpriteFactory.DarkAgesOrnatePanel, 0.5f);
 
-            // Header bar
-            var header = CreateAnchoredCard("Header", window, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(1620f, 74f), GamePalette.AbyssBg, GamePalette.PanelBorder);
-            var hdrTitle = CreateText("TreeHeaderTitle", header, "NECROMANCER DARK ARTS TREE", 30f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.28f, 0.5f), new Vector2(780f, 48f));
+            // Header bar with Dark Ages UI black banner (never blue)
+            var header = CreateAnchoredCard("Header", window, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -20f), new Vector2(1600f, 70f), new Color(0.06f, 0.06f, 0.07f, 1f), GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(header.gameObject, RuntimeSpriteFactory.DarkAgesBannerDark, 0.45f);
+            var hdrTitle = CreateText("TreeHeaderTitle", header, "NECROMANCER SKILL TREE", 28f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.24f, 0.5f), new Vector2(640f, 44f));
             hdrTitle.alignment = TextAlignmentOptions.Left;
 
-            _treeBoneBalanceText = CreateText("TreeBoneBalance", header, "Bones: 0", 24f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.72f, 0.5f), new Vector2(240f, 40f));
-            _treeSoulBalanceText = CreateText("TreeSoulBalance", header, "Soul Orbs: 0", 24f, GamePalette.SoulViolet, FontStyles.Bold, new Vector2(0.89f, 0.5f), new Vector2(260f, 40f));
+            _treeBoneBalanceText = CreateText("TreeBoneBalance", header, "Bones: 0", 22f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.71f, 0.5f), new Vector2(220f, 38f));
+            _treeSoulBalanceText = CreateText("TreeSoulBalance", header, "Soul Orbs: 0", 22f, GamePalette.SoulViolet, FontStyles.Bold, new Vector2(0.88f, 0.5f), new Vector2(240f, 38f));
 
-            // Left Pane: Interactive Visual Graph Area (1090 x 804)
-            var graphPane = CreateAnchoredCard("GraphCanvasPane", window, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(20f, 20f), new Vector2(1090f, 804f), GamePalette.AbyssBg, GamePalette.PanelBorder);
+            // Left Pane: Interactive Radial Pan/Zoom Viewport (1110 x 796)
+            var graphPane = CreateAnchoredCard("GraphCanvasPane", window, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(36f, 30f), new Vector2(1110f, 796f), new Color(0.05f, 0.06f, 0.08f, 1f), GamePalette.PanelBorder);
+            var graphImg = graphPane.GetComponent<Image>();
+            if (graphImg != null) graphImg.raycastTarget = true;
+            var rectMask = graphPane.gameObject.AddComponent<RectMask2D>();
+            rectMask.padding = new Vector4(4f, 4f, 4f, 4f);
 
-            // Branch Headers inside Graph Pane
-            CreateText("BranchSwarm", graphPane, "SWARM & TIDE PATH", 16f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.21f, 0.94f), new Vector2(260f, 28f));
-            CreateText("BranchBrutal", graphPane, "BRUTALITY & HASTE PATH", 16f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.50f, 0.94f), new Vector2(280f, 28f));
-            CreateText("BranchUndying", graphPane, "IRON MARROW & HARVEST PATH", 16f, GamePalette.SoulViolet, FontStyles.Bold, new Vector2(0.80f, 0.94f), new Vector2(310f, 28f));
+            _skillTreeCanvas = graphPane.gameObject.AddComponent<SkillTreeCanvasController>();
+            _skillTreeCanvas.Initialize(graphPane, nodeId =>
+            {
+                _selectedNodeId = nodeId;
+                RefreshSkillTreeVisuals();
+                RefreshSelectedNodeDetails();
+            });
 
-            var edgesLayer = new GameObject("EdgesLayer", typeof(RectTransform)).GetComponent<RectTransform>();
-            edgesLayer.SetParent(graphPane, false);
-            edgesLayer.anchorMin = edgesLayer.anchorMax = new Vector2(0.5f, 0.5f);
-            edgesLayer.anchoredPosition = new Vector2(0f, -24f);
-            edgesLayer.sizeDelta = Vector2.zero;
+            // Subtle corner hint + Center button
+            var hint = CreateText("PanZoomHint", graphPane, "Drag to pan  •  Scroll to zoom", 14f, GamePalette.TextMuted, FontStyles.Normal, new Vector2(0.16f, 0.035f), new Vector2(300f, 24f));
+            hint.alignment = TextAlignmentOptions.Left;
 
-            var nodesLayer = new GameObject("NodesLayer", typeof(RectTransform)).GetComponent<RectTransform>();
-            nodesLayer.SetParent(graphPane, false);
-            nodesLayer.anchorMin = nodesLayer.anchorMax = new Vector2(0.5f, 0.5f);
-            nodesLayer.anchoredPosition = new Vector2(0f, -24f);
-            nodesLayer.sizeDelta = Vector2.zero;
+            var centerBtnGo = new GameObject("CenterTreeBtn", typeof(RectTransform), typeof(Image), typeof(Button));
+            var centerBtnRt = centerBtnGo.GetComponent<RectTransform>();
+            centerBtnRt.SetParent(graphPane, false);
+            centerBtnRt.anchorMin = centerBtnRt.anchorMax = new Vector2(0.5f, 0.5f);
+            centerBtnRt.pivot = new Vector2(0.5f, 0.5f);
+            centerBtnRt.anchoredPosition = new Vector2(490f, -366f);
+            centerBtnRt.sizeDelta = new Vector2(104f, 36f);
+            var centerBtnImg = centerBtnGo.GetComponent<Image>();
+            centerBtnImg.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            centerBtnImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            centerBtnImg.pixelsPerUnitMultiplier = 0.50f;
+            centerBtnImg.color = Color.white;
+            CreateText("Label", centerBtnRt, "CENTER", 15f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(96f, 30f));
+            var centerBtn = centerBtnGo.GetComponent<Button>();
+            centerBtn.targetGraphic = centerBtnImg;
+            centerBtn.transition = Selectable.Transition.None;
+            centerBtn.onClick.AddListener(() =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                _skillTreeCanvas?.ResetView();
+            });
 
-            // Right Pane: Round Harvest Summary + Selected Skill Node Inspector (510 x 804)
-            var sidePane = CreateAnchoredCard("InspectorSidePane", window, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-20f, 20f), new Vector2(510f, 804f), GamePalette.PanelMid, GamePalette.PanelBorder);
+            // Right Pane: Round Harvest Summary + Selected Skill Node Inspector (486 x 796)
+            var sidePane = CreateAnchoredCard("InspectorSidePane", window, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-36f, 30f), new Vector2(486f, 796f), GamePalette.PanelMid, GamePalette.PanelBorder);
 
             // Round Harvest Box (Top of Side Pane)
-            var summaryBox = CreateAnchoredCard("RoundSummaryBox", sidePane, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(474f, 220f), GamePalette.AbyssBg, GamePalette.PanelBorder);
-            _summaryHeaderText = CreateText("SummaryTitle", summaryBox, "ROUND HARVEST", 22f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.84f), new Vector2(440f, 34f));
-            _summaryStatsText = CreateText("SummaryDetails", summaryBox, "", 17f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.40f), new Vector2(436f, 150f));
+            var summaryBox = CreateAnchoredCard("RoundSummaryBox", sidePane, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(458f, 198f), new Color(0.06f, 0.06f, 0.07f, 1f), GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(summaryBox.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
+            _summaryHeaderText = CreateText("SummaryTitle", summaryBox, "ROUND HARVEST", 20f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.84f), new Vector2(424f, 30f));
+            _summaryStatsText = CreateText("SummaryDetails", summaryBox, "", 16f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.40f), new Vector2(418f, 134f));
             _summaryStatsText.alignment = TextAlignmentOptions.TopLeft;
 
             // Node Inspector Box (Middle of Side Pane)
-            var detailBox = CreateAnchoredCard("SelectedNodeBox", sidePane, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -24f), new Vector2(474f, 390f), GamePalette.PanelDark, GamePalette.PanelBorder);
-            _selectedNodeTitleText = CreateText("NodeTitle", detailBox, "", 26f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.86f), new Vector2(434f, 40f));
-            _selectedNodeLevelText = CreateText("NodeLevel", detailBox, "", 18f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.74f), new Vector2(434f, 28f));
-            _selectedNodeDescText = CreateText("NodeDesc", detailBox, "", 18f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.52f), new Vector2(430f, 110f));
-            _selectedNodeEffectText = CreateText("NodeEffect", detailBox, "", 18f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.28f), new Vector2(430f, 56f));
+            var detailBox = CreateAnchoredCard("SelectedNodeBox", sidePane, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -16f), new Vector2(458f, 444f), new Color(0.06f, 0.06f, 0.07f, 1f), GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(detailBox.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
 
-            _purchaseNodeButton = CreateStyledButton("PurchaseUpgradeBtn", detailBox, "UPGRADE", new Vector2(0f, -142f), new Vector2(420f, 60f), GamePalette.NecroCyanDim, GamePalette.NecroCyan, GamePalette.TextPrimary, 21f);
-            _purchaseBtnBg = _purchaseNodeButton.GetComponent<UnityEngine.UI.Image>();
-            _purchaseBtnLabel = _purchaseNodeButton.GetComponentInChildren<TextMeshProUGUI>();
+            // Big Icon Preview (32x32-Tilesheet_3 black-interior frame + unshaded Unit Sprite + transparent Badge)
+            var previewGo = new GameObject("NodePreviewFrame", typeof(RectTransform), typeof(Image));
+            var previewRt = previewGo.GetComponent<RectTransform>();
+            previewRt.SetParent(detailBox, false);
+            previewRt.anchorMin = previewRt.anchorMax = new Vector2(0.5f, 0.83f);
+            previewRt.anchoredPosition = Vector2.zero;
+            previewRt.sizeDelta = new Vector2(96f, 96f);
+            var previewFrame = previewGo.GetComponent<Image>();
+            previewFrame.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            previewFrame.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            previewFrame.pixelsPerUnitMultiplier = 0.50f;
+            previewFrame.color = Color.white;
+            previewFrame.raycastTarget = false;
+
+            var previewUnitGo = new GameObject("PreviewUnit", typeof(RectTransform), typeof(Image));
+            var previewUnitRt = previewUnitGo.GetComponent<RectTransform>();
+            previewUnitRt.SetParent(previewRt, false);
+            previewUnitRt.anchorMin = previewUnitRt.anchorMax = new Vector2(0.5f, 0.5f);
+            previewUnitRt.anchoredPosition = Vector2.zero;
+            previewUnitRt.sizeDelta = new Vector2(68f, 68f);
+            _selectedNodePreviewUnit = previewUnitGo.GetComponent<Image>();
+            _selectedNodePreviewUnit.preserveAspect = true;
+            _selectedNodePreviewUnit.raycastTarget = false;
+
+            var previewUnitRightGo = new GameObject("PreviewUnitRight", typeof(RectTransform), typeof(Image));
+            var previewUnitRightRt = previewUnitRightGo.GetComponent<RectTransform>();
+            previewUnitRightRt.SetParent(previewRt, false);
+            previewUnitRightRt.anchorMin = previewUnitRightRt.anchorMax = new Vector2(0.5f, 0.5f);
+            previewUnitRightRt.anchoredPosition = new Vector2(15f, 0f);
+            previewUnitRightRt.sizeDelta = new Vector2(54f, 54f);
+            _selectedNodePreviewUnitRight = previewUnitRightGo.GetComponent<Image>();
+            _selectedNodePreviewUnitRight.preserveAspect = true;
+            _selectedNodePreviewUnitRight.raycastTarget = false;
+            previewUnitRightGo.SetActive(false);
+
+            var previewBadgeGo = new GameObject("PreviewBadge", typeof(RectTransform), typeof(Image));
+            var previewBadgeRt = previewBadgeGo.GetComponent<RectTransform>();
+            previewBadgeRt.SetParent(previewRt, false);
+            previewBadgeRt.anchorMin = previewBadgeRt.anchorMax = new Vector2(1f, 1f);
+            previewBadgeRt.pivot = new Vector2(1f, 1f);
+            previewBadgeRt.anchoredPosition = new Vector2(-6f, -6f);
+            previewBadgeRt.sizeDelta = new Vector2(28f, 28f);
+            _selectedNodePreviewBadge = previewBadgeGo.GetComponent<Image>();
+            _selectedNodePreviewBadge.preserveAspect = true;
+            _selectedNodePreviewBadge.raycastTarget = false;
+
+            _selectedNodeTitleText = CreateText("NodeTitle", detailBox, "", 24f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.65f), new Vector2(420f, 36f));
+            _selectedNodeLevelText = CreateText("NodeLevel", detailBox, "", 16f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.56f), new Vector2(420f, 26f));
+            _selectedNodeDescText = CreateText("NodeDesc", detailBox, "", 16f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.40f), new Vector2(414f, 96f));
+            _selectedNodeEffectText = CreateText("NodeEffect", detailBox, "", 16f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.25f), new Vector2(414f, 48f));
+
+            var purchaseGo = new GameObject("PurchaseUpgradeBtn", typeof(RectTransform), typeof(Image), typeof(Button));
+            var purchaseRt = purchaseGo.GetComponent<RectTransform>();
+            purchaseRt.SetParent(detailBox, false);
+            purchaseRt.anchorMin = purchaseRt.anchorMax = new Vector2(0.5f, 0.5f);
+            purchaseRt.pivot = new Vector2(0.5f, 0.5f);
+            purchaseRt.anchoredPosition = new Vector2(0f, -172f);
+            purchaseRt.sizeDelta = new Vector2(408f, 58f);
+            _purchaseBtnBg = purchaseGo.GetComponent<Image>();
+            _purchaseBtnBg.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            _purchaseBtnBg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            _purchaseBtnBg.pixelsPerUnitMultiplier = 0.50f;
+            _purchaseBtnBg.color = Color.white;
+            _purchaseBtnLabel = CreateText("Label", purchaseRt, "UPGRADE", 20f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(388f, 48f));
+            _purchaseNodeButton = purchaseGo.GetComponent<Button>();
+            _purchaseNodeButton.targetGraphic = _purchaseBtnBg;
+            _purchaseNodeButton.transition = Selectable.Transition.None;
             _purchaseNodeButton.onClick.AddListener(() =>
             {
                 if (!UpgradeTreeManager.Instance.TryPurchase(_selectedNodeId))
                     ProceduralSfx.Instance?.PlayUiClick();
             });
 
-            // Next Siege Button (Bottom of Side Pane)
-            var nextRoundBtn = CreateStyledButton("NextRoundSiegeBtn", sidePane, "LAUNCH NEXT SIEGE!", new Vector2(0f, -348f), new Vector2(474f, 74f), GamePalette.BloodCrimson, GamePalette.AmberGold, GamePalette.TextPrimary, 25f);
+            // Next Siege Button (Bottom of Side Pane — Dark Ages frame + classic hover glow)
+            var nextRoundGo = new GameObject("NextRoundSiegeBtn", typeof(RectTransform), typeof(Image), typeof(Button), typeof(ClassicMenuButton));
+            var nextRoundRt = nextRoundGo.GetComponent<RectTransform>();
+            nextRoundRt.SetParent(sidePane, false);
+            nextRoundRt.anchorMin = nextRoundRt.anchorMax = new Vector2(0.5f, 0.5f);
+            nextRoundRt.pivot = new Vector2(0.5f, 0.5f);
+            nextRoundRt.anchoredPosition = new Vector2(0f, -342f);
+            nextRoundRt.sizeDelta = new Vector2(458f, 72f);
+            var nextRoundBg = nextRoundGo.GetComponent<Image>();
+            nextRoundBg.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            nextRoundBg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            nextRoundBg.pixelsPerUnitMultiplier = 0.45f;
+            nextRoundBg.color = Color.white;
+            var nextRoundLabel = CreateText("Label", nextRoundRt, "LAUNCH NEXT SIEGE!", 24f, new Color(0.78f, 0.76f, 0.70f, 1f), FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(436f, 56f));
+            var nextRoundBtn = nextRoundGo.GetComponent<Button>();
+            nextRoundBtn.targetGraphic = nextRoundBg;
+            nextRoundBtn.transition = Selectable.Transition.None;
             nextRoundBtn.onClick.AddListener(() =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.StartNewRound();
             });
-
-            BuildTreeNodesAndEdges(nodesLayer, edgesLayer);
+            var nextHover = nextRoundGo.GetComponent<ClassicMenuButton>();
+            nextHover.label = nextRoundLabel;
+            nextHover.baseText = "LAUNCH NEXT SIEGE!";
+            nextHover.normalColor = new Color(0.78f, 0.76f, 0.70f, 1f);
+            nextHover.hoverColor = Color.white;
+            nextHover.hoverScale = 1.03f;
         }
 
-        private void BuildTreeNodesAndEdges(RectTransform nodesLayer, RectTransform edgesLayer)
+        private static void ApplyDarkAgesFrame(GameObject target, Sprite sprite, float ppuMult)
         {
-            _nodeWidgets.Clear();
-            _edgeWidgets.Clear();
-
-            var upg = UpgradeTreeManager.Instance;
-            if (upg == null) upg = FindAnyObjectByType<UpgradeTreeManager>();
-            if (upg == null) return;
-
-            var list = upg.Nodes;
-            // 1. Connecting Lines
-            for (int i = 0; i < list.Count; i++)
-            {
-                var node = list[i];
-                if (string.IsNullOrEmpty(node.parentId)) continue;
-                var parentNode = upg.GetNode(node.parentId);
-                if (parentNode == null) continue;
-
-                var lineGo = new GameObject($"Edge_{parentNode.id}_{node.id}", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-                var lrt = lineGo.GetComponent<RectTransform>();
-                lrt.SetParent(edgesLayer, false);
-
-                Vector2 diff = node.treeUiPosition - parentNode.treeUiPosition;
-                lrt.anchoredPosition = (parentNode.treeUiPosition + node.treeUiPosition) * 0.5f;
-                lrt.sizeDelta = new Vector2(diff.magnitude, 5f);
-                float angle = Mathf.Atan2(diff.y, diff.x) * Mathf.Rad2Deg;
-                lrt.localRotation = Quaternion.Euler(0f, 0f, angle);
-
-                var img = lineGo.GetComponent<UnityEngine.UI.Image>();
-                img.sprite = RuntimeSpriteFactory.WhitePixelSprite;
-                img.color = GamePalette.PanelBorder;
-                img.raycastTarget = false;
-
-                _edgeWidgets.Add(new EdgeWidget { ParentId = parentNode.id, ChildId = node.id, LineImage = img });
-            }
-
-            // 2. Node Cards
-            for (int i = 0; i < list.Count; i++)
-            {
-                var def = list[i];
-                Vector2 size = def.isKeystone ? new Vector2(192f, 84f) : new Vector2(176f, 76f);
-
-                var borderGo = new GameObject($"Node_{def.id}", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
-                var rt = borderGo.GetComponent<RectTransform>();
-                rt.SetParent(nodesLayer, false);
-                rt.anchoredPosition = def.treeUiPosition;
-                rt.sizeDelta = size;
-
-                var outerImg = borderGo.GetComponent<UnityEngine.UI.Image>();
-                outerImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
-                outerImg.color = GamePalette.PanelBorder;
-
-                var innerGo = new GameObject("Inner", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-                var innerRt = innerGo.GetComponent<RectTransform>();
-                innerRt.SetParent(rt, false);
-                StretchFull(innerRt, padding: 3f);
-                var innerImg = innerGo.GetComponent<UnityEngine.UI.Image>();
-                innerImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
-                innerImg.color = GamePalette.PanelDark;
-                innerImg.raycastTarget = false;
-
-                var dotGo = new GameObject("CurrencyIcon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-                var dotRt = dotGo.GetComponent<RectTransform>();
-                dotRt.SetParent(rt, false);
-                dotRt.anchorMin = dotRt.anchorMax = new Vector2(0f, 1f);
-                dotRt.anchoredPosition = new Vector2(18f, -18f);
-                dotRt.sizeDelta = new Vector2(18f, 18f);
-                var dotImg = dotGo.GetComponent<UnityEngine.UI.Image>();
-                dotImg.sprite = def.costCurrency == CurrencyKind.SoulOrb ? RuntimeSpriteFactory.SoulOrbSprite : RuntimeSpriteFactory.BoneSprite;
-                dotImg.preserveAspect = true;
-                dotImg.raycastTarget = false;
-
-                var titleTxt = CreateText("Title", rt, def.title, 15f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.54f, 0.64f), new Vector2(size.x - 36f, 38f));
-                var lvTxt = CreateText("Level", rt, "Lv 0/5", 14f, GamePalette.TextSecondary, FontStyles.Bold, new Vector2(0.5f, 0.22f), new Vector2(size.x - 16f, 22f));
-
-                var btn = borderGo.GetComponent<UnityEngine.UI.Button>();
-                btn.targetGraphic = innerImg;
-                string capturedId = def.id;
-                btn.onClick.AddListener(() =>
-                {
-                    _selectedNodeId = capturedId;
-                    ProceduralSfx.Instance?.PlayUiClick();
-                    RefreshSkillTreeVisuals();
-                    RefreshSelectedNodeDetails();
-                });
-
-                _nodeWidgets[def.id] = new NodeWidget
-                {
-                    Def = def,
-                    Rect = rt,
-                    OuterBorder = outerImg,
-                    InnerFill = innerImg,
-                    CurrencyDot = dotImg,
-                    TitleLabel = titleTxt,
-                    LevelBadge = lvTxt,
-                    Button = btn
-                };
-            }
+            if (target == null || sprite == null || !RuntimeSpriteFactory.HasDarkAgesTheme) return;
+            var img = target.GetComponent<Image>();
+            if (img == null) return;
+            var surface = target.transform.Find("Surface");
+            if (surface != null) surface.gameObject.SetActive(false);
+            img.sprite = sprite;
+            img.type = Image.Type.Sliced;
+            img.pixelsPerUnitMultiplier = ppuMult;
+            img.color = Color.white;
         }
 
         private void PopulateRunSummaryAndTree()
@@ -1088,7 +1631,7 @@ namespace BreakMyBones
                     _summaryStatsText.text =
                         "• Harvest <color=#F2E8D5><b>Bones</b></color> from slain courtyard guards.\n" +
                         "• Breach the Castle's <color=#C26EFF><b>75%, 50%, 25%</b></color> HP thresholds for <color=#C26EFF><b>Soul Orbs</b></color>.\n" +
-                        "• Select any node to permanently empower your horde!";
+                        "• Unlock nodes to reveal new branches across the dark!";
                 }
             }
 
@@ -1097,53 +1640,7 @@ namespace BreakMyBones
 
         private void RefreshSkillTreeVisuals()
         {
-            var upg = UpgradeTreeManager.Instance;
-            if (upg == null) return;
-
-            foreach (var edge in _edgeWidgets)
-            {
-                bool parentBought = upg.GetLevel(edge.ParentId) > 0;
-                bool childBought = upg.GetLevel(edge.ChildId) > 0;
-                edge.LineImage.color = childBought ? GamePalette.NecroCyan : (parentBought ? GamePalette.PanelBorder : GamePalette.WithAlpha(GamePalette.PanelBorder, 0.35f));
-            }
-
-            foreach (var kv in _nodeWidgets)
-            {
-                var w = kv.Value;
-                int lv = upg.GetLevel(w.Def.id);
-                bool unlocked = upg.IsNodeUnlocked(w.Def);
-                bool maxed = lv >= w.Def.maxLevel;
-                bool affordable = upg.CanPurchase(w.Def);
-                bool selected = w.Def.id == _selectedNodeId;
-
-                int cost = upg.GetNextLevelCost(w.Def);
-                string curTag = w.Def.costCurrency == CurrencyKind.SoulOrb ? "Souls" : "Bones";
-                w.LevelBadge.text = maxed ? $"MAX ({lv}/{w.Def.maxLevel})" : $"Lv {lv}/{w.Def.maxLevel}  •  {cost} {curTag}";
-
-                if (selected)
-                {
-                    w.OuterBorder.color = GamePalette.AmberGold;
-                }
-                else if (maxed)
-                {
-                    w.OuterBorder.color = GamePalette.NecroCyan;
-                }
-                else if (affordable)
-                {
-                    w.OuterBorder.color = w.Def.isKeystone ? GamePalette.SoulViolet : GamePalette.NecroCyan;
-                }
-                else
-                {
-                    w.OuterBorder.color = unlocked ? GamePalette.PanelBorder : GamePalette.WithAlpha(GamePalette.PanelBorder, 0.35f);
-                }
-
-                w.InnerFill.color = !unlocked
-                    ? GamePalette.WithAlpha(GamePalette.AbyssBg, 0.85f)
-                    : (lv > 0 ? GamePalette.PanelMid : GamePalette.PanelDark);
-
-                w.TitleLabel.color = unlocked ? GamePalette.BoneIvory : GamePalette.TextMuted;
-                w.LevelBadge.color = maxed ? GamePalette.NecroCyan : (affordable ? GamePalette.AmberGold : GamePalette.TextSecondary);
-            }
+            _skillTreeCanvas?.RefreshVisuals(_selectedNodeId);
         }
 
         private void RefreshSelectedNodeDetails()
@@ -1153,12 +1650,108 @@ namespace BreakMyBones
             var node = upg.GetNode(_selectedNodeId) ?? upg.Nodes[0];
             if (node == null) return;
 
+            var vis = upg.GetNodeVisibility(node);
+            if (vis == SkillNodeVisibility.Mystery || vis == SkillNodeVisibility.Hidden)
+            {
+                bool tierLocked = !upg.IsTierRequirementMet(node);
+                if (_selectedNodePreviewUnit != null)
+                {
+                    _selectedNodePreviewUnit.rectTransform.anchoredPosition = Vector2.zero;
+                    _selectedNodePreviewUnit.rectTransform.sizeDelta = new Vector2(44f, 44f);
+                    _selectedNodePreviewUnit.sprite = RuntimeSpriteFactory.UiPadlockIcon;
+                    _selectedNodePreviewUnit.color = Color.white;
+                }
+                if (_selectedNodePreviewUnitRight != null)
+                    _selectedNodePreviewUnitRight.gameObject.SetActive(false);
+                if (_selectedNodePreviewBadge != null)
+                    _selectedNodePreviewBadge.gameObject.SetActive(false);
+
+                if (_selectedNodeTitleText != null) _selectedNodeTitleText.text = "???";
+                if (_selectedNodeLevelText != null) _selectedNodeLevelText.text = tierLocked ? "SEALED" : "UNDISCOVERED";
+                if (_selectedNodeDescText != null)
+                {
+                    if (tierLocked && !string.IsNullOrEmpty(node.parentId))
+                    {
+                        var parentNode = upg.GetNode(node.parentId);
+                        string parentTitle = parentNode != null ? parentNode.title : "the previous node";
+                        _selectedNodeDescText.text = $"Clear Tier {node.requiredClearedTier} and unlock {parentTitle} to reveal this dark unit.";
+                    }
+                    else if (tierLocked)
+                    {
+                        _selectedNodeDescText.text = $"Clear Tier {node.requiredClearedTier} to break the seal and reveal this dark unit.";
+                    }
+                    else
+                    {
+                        _selectedNodeDescText.text = "Unlock the connected node to reveal this upgrade.";
+                    }
+                }
+                if (_selectedNodeEffectText != null) _selectedNodeEffectText.text = "";
+
+                if (_purchaseNodeButton != null)
+                {
+                    _purchaseNodeButton.interactable = false;
+                    _purchaseBtnLabel.text = tierLocked
+                        ? $"REQUIRES: CLEAR TIER {node.requiredClearedTier}"
+                        : "LOCKED";
+                    _purchaseBtnLabel.color = GamePalette.TextMuted;
+                    _purchaseBtnBg.color = new Color(0.62f, 0.62f, 0.65f, 0.90f);
+                }
+                return;
+            }
+
             int lv = upg.GetLevel(node.id);
             bool unlocked = upg.IsNodeUnlocked(node);
             bool maxed = lv >= node.maxLevel;
             bool canBuy = upg.CanPurchase(node);
             int cost = upg.GetNextLevelCost(node);
             string curName = node.costCurrency == CurrencyKind.SoulOrb ? "Soul Orbs" : "Bones";
+
+            bool isTwin = node.badgeKind == "Twin";
+            bool isUnlock = node.badgeKind == "Unlock";
+            if (isTwin)
+            {
+                Sprite baseSkel = SkillTreeCanvasController.ResolveUnitSprite("skeleton_base");
+                if (_selectedNodePreviewUnit != null)
+                {
+                    _selectedNodePreviewUnit.rectTransform.anchoredPosition = new Vector2(-15f, 0f);
+                    _selectedNodePreviewUnit.rectTransform.sizeDelta = new Vector2(54f, 54f);
+                    _selectedNodePreviewUnit.sprite = baseSkel != null ? baseSkel : RuntimeSpriteFactory.UiBoneIcon;
+                    _selectedNodePreviewUnit.color = Color.white;
+                }
+                if (_selectedNodePreviewUnitRight != null)
+                {
+                    _selectedNodePreviewUnitRight.sprite = baseSkel != null ? baseSkel : RuntimeSpriteFactory.UiBoneIcon;
+                    _selectedNodePreviewUnitRight.color = Color.white;
+                    _selectedNodePreviewUnitRight.gameObject.SetActive(baseSkel != null);
+                }
+                if (_selectedNodePreviewBadge != null)
+                    _selectedNodePreviewBadge.gameObject.SetActive(false);
+            }
+            else
+            {
+                if (_selectedNodePreviewUnitRight != null)
+                    _selectedNodePreviewUnitRight.gameObject.SetActive(false);
+
+                Sprite unitSprite = SkillTreeCanvasController.ResolveUnitSprite(node.iconUnitId);
+                if (_selectedNodePreviewUnit != null)
+                {
+                    _selectedNodePreviewUnit.rectTransform.anchoredPosition = Vector2.zero;
+                    _selectedNodePreviewUnit.rectTransform.sizeDelta = unitSprite != null ? new Vector2(68f, 68f) : new Vector2(44f, 44f);
+                    _selectedNodePreviewUnit.sprite = unitSprite != null ? unitSprite : RuntimeSpriteFactory.GetSkillBadgeSprite(node.badgeKind);
+                    _selectedNodePreviewUnit.color = unitSprite != null ? Color.white : RuntimeSpriteFactory.GetSkillBadgeTint(node.badgeKind);
+                }
+                if (_selectedNodePreviewBadge != null)
+                {
+                    bool showBadge = unitSprite != null && (!isUnlock || lv == 0);
+                    _selectedNodePreviewBadge.gameObject.SetActive(showBadge);
+                    if (showBadge)
+                    {
+                        string badgeKey = isUnlock ? "Locked" : node.badgeKind;
+                        _selectedNodePreviewBadge.sprite = RuntimeSpriteFactory.GetSkillBadgeSprite(badgeKey);
+                        _selectedNodePreviewBadge.color = RuntimeSpriteFactory.GetSkillBadgeTint(badgeKey);
+                    }
+                }
+            }
 
             if (_selectedNodeTitleText != null) _selectedNodeTitleText.text = node.title;
             if (_selectedNodeLevelText != null)
@@ -1172,20 +1765,21 @@ namespace BreakMyBones
                 if (maxed)
                 {
                     _purchaseBtnLabel.text = "MAX LEVEL";
-                    _purchaseBtnBg.color = GamePalette.PanelMid;
+                    _purchaseBtnLabel.color = GamePalette.TextMuted;
+                    _purchaseBtnBg.color = new Color(0.62f, 0.62f, 0.65f, 0.90f);
                 }
                 else if (!unlocked)
                 {
                     var parentNode = upg.GetNode(node.parentId);
                     _purchaseBtnLabel.text = $"REQUIRES: {(parentNode != null ? parentNode.title : "Parent Node")}";
-                    _purchaseBtnBg.color = GamePalette.AbyssBg;
+                    _purchaseBtnLabel.color = GamePalette.TextMuted;
+                    _purchaseBtnBg.color = new Color(0.62f, 0.62f, 0.65f, 0.90f);
                 }
                 else
                 {
                     _purchaseBtnLabel.text = $"UPGRADE  ({cost} {curName})";
-                    _purchaseBtnBg.color = canBuy
-                        ? (node.costCurrency == CurrencyKind.SoulOrb ? GamePalette.SoulVioletDim : GamePalette.NecroCyanDim)
-                        : GamePalette.AbyssBg;
+                    _purchaseBtnLabel.color = canBuy ? Color.white : GamePalette.TextMuted;
+                    _purchaseBtnBg.color = canBuy ? Color.white : new Color(0.62f, 0.62f, 0.65f, 0.90f);
                 }
             }
         }
@@ -1195,43 +1789,52 @@ namespace BreakMyBones
             _pauseScreen = CreatePanel("PauseScreen", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.80f), stretchFull: true);
             var root = _pauseScreen.GetComponent<RectTransform>();
 
-            var card = CreateAnchoredCard("PauseCard", root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-215f, 0f), new Vector2(540f, 600f), GamePalette.PanelDark, GamePalette.PanelBorder);
-            CreateText("PauseTitle", card, "GAME PAUSED", 34f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.89f), new Vector2(480f, 48f));
+            var card = new GameObject("PauseCard", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            card.SetParent(root, false);
+            card.anchorMin = card.anchorMax = new Vector2(0.5f, 0.5f);
+            card.pivot = new Vector2(0.5f, 0.5f);
+            card.anchoredPosition = new Vector2(-220f, 0f);
+            card.sizeDelta = new Vector2(540f, 600f);
+            var cardImg = card.GetComponent<Image>();
+            cardImg.sprite = RuntimeSpriteFactory.DarkAgesTitleBox;
+            cardImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            cardImg.pixelsPerUnitMultiplier = 0.45f;
+            cardImg.color = Color.white;
+
+            var pauseTitle = CreateText("PauseTitle", card, "SETTINGS", 42f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Normal, new Vector2(0.5f, 0.88f), new Vector2(460f, 52f));
+            pauseTitle.fontSize = 48f;
 
             // Audio Sliders
             CreateVolumeSlider(card, "Ambience", new Vector2(0f, 145f), 0.45f, v => ProceduralSfx.Instance?.SetMusicGain(v));
             CreateVolumeSlider(card, "SFX Volume", new Vector2(0f, 75f), 0.75f, v => ProceduralSfx.Instance?.SetSfxGain(v));
 
-            var resumeBtn = CreateStyledButton("ResumeBtn", card, "RESUME", new Vector2(0f, -12f), new Vector2(380f, 54f), GamePalette.NecroCyanDim, GamePalette.NecroCyan, GamePalette.TextPrimary, 21f);
-            resumeBtn.onClick.AddListener(() =>
+            CreateClassicMenuButton("ResumeBtn", card, "RESUME", new Vector2(0f, -16f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.TogglePause();
             });
 
-            var endRoundBtn = CreateStyledButton("PauseToTreeBtn", card, "END ROUND & SKILL TREE", new Vector2(0f, -80f), new Vector2(380f, 50f), GamePalette.SoulVioletDim, GamePalette.SoulViolet, GamePalette.BoneIvory, 18f);
-            endRoundBtn.onClick.AddListener(() =>
+            CreateClassicMenuButton("PauseToTreeBtn", card, "END ROUND", new Vector2(0f, -76f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.RetreatAndEndRound();
             });
 
-            var titleBtn = CreateStyledButton("BackToTitleBtn", card, "MAIN MENU", new Vector2(0f, -146f), new Vector2(380f, 48f), GamePalette.PanelMid, GamePalette.PanelBorder, GamePalette.TextSecondary, 18f);
-            titleBtn.onClick.AddListener(() =>
+            CreateClassicMenuButton("BackToTitleBtn", card, "MAIN MENU", new Vector2(0f, -136f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 GameRunManager.Instance?.EnterTitleState();
             });
 
-            var resetBtn = CreateStyledButton("PauseResetProgressBtn", card, "RESET PROGRESS", new Vector2(0f, -216f), new Vector2(380f, 46f), GamePalette.BloodDark, GamePalette.BloodCrimson, GamePalette.BoneIvory, 17f);
-            resetBtn.onClick.AddListener(() =>
+            CreateClassicMenuButton("PauseResetProgressBtn", card, "RESET PROGRESS", new Vector2(0f, -196f), () =>
             {
                 ProceduralSfx.Instance?.PlayUiClick();
                 OpenResetConfirmModal();
             });
 
-            var upgPanel = CreateAnchoredCard("PauseUpgradesCard", root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(280f, 0f), new Vector2(400f, 600f), GamePalette.PanelDark, GamePalette.AmberGold);
-            _pauseUpgradesHeaderText = CreateText("PauseUpgTitle", upgPanel, "ACTIVE RUN UPGRADES (0)", 19f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.93f), new Vector2(368f, 34f));
+            var upgPanel = CreateAnchoredCard("PauseUpgradesCard", root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(280f, 0f), new Vector2(400f, 600f), GamePalette.PanelDark, GamePalette.PanelBorder);
+            ApplyDarkAgesFrame(upgPanel.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
+            _pauseUpgradesHeaderText = CreateText("PauseUpgTitle", upgPanel, "ACTIVE RUN UPGRADES (0)", 18f, GamePalette.BoneIvory, FontStyles.Normal, new Vector2(0.5f, 0.93f), new Vector2(368f, 34f));
             _pauseUpgradesListText = CreateText("PauseUpgList", upgPanel, "", 14f, GamePalette.BoneIvory, FontStyles.Normal, new Vector2(0.5f, 0.455f), new Vector2(364f, 510f));
             _pauseUpgradesListText.alignment = TextAlignmentOptions.TopLeft;
         }
@@ -1239,54 +1842,77 @@ namespace BreakMyBones
         private void BuildUpgradeDraftModal(RectTransform parent)
         {
             _draftCards.Clear();
-            _upgradeDraftModal = CreatePanel("UpgradeDraftModal", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.54f), stretchFull: true);
+            _upgradeDraftModal = CreatePanel("UpgradeDraftModal", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.62f), stretchFull: true);
             var root = _upgradeDraftModal.GetComponent<RectTransform>();
 
-            _draftTitleText = CreateText("DraftTitle", root, "TIER CLEARED — CHOOSE AN UPGRADE", 34f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.83f), new Vector2(1180f, 48f));
-            _draftSubtitleText = CreateText("DraftSubtitle", root, "Active for this run only (10% Slow Motion while drafting)", 17f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.775f), new Vector2(960f, 30f));
+            _draftTitleText = CreateText("DraftTitle", root, "TIER CLEARED — CHOOSE AN UPGRADE", 34f, GamePalette.BoneIvory, FontStyles.Normal, new Vector2(0.5f, 0.84f), new Vector2(1180f, 48f));
+            _draftSubtitleText = CreateText("DraftSubtitle", root, "Active for this run only (10% Slow Motion while drafting)", 17f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.78f), new Vector2(960f, 30f));
 
             float[] cardX = { -425f, 0f, 425f };
             for (int i = 0; i < 3; i++)
             {
-                var cardRt = CreateAnchoredCard($"DraftCard_{i}", root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cardX[i], -32f), new Vector2(395f, 470f),
-                    GamePalette.WithAlpha(GamePalette.PanelDark, 0.96f), GamePalette.PanelBorder);
-                var borderImg = cardRt.GetComponent<UnityEngine.UI.Image>();
+                var cardGo = new GameObject($"DraftCard_{i}", typeof(RectTransform), typeof(Image), typeof(Button), typeof(DraftCardHoverEffect));
+                var cardRt = cardGo.GetComponent<RectTransform>();
+                cardRt.SetParent(root, false);
+                cardRt.anchorMin = cardRt.anchorMax = new Vector2(0.5f, 0.5f);
+                cardRt.pivot = new Vector2(0.5f, 0.5f);
+                cardRt.anchoredPosition = new Vector2(cardX[i], -32f);
+                cardRt.sizeDelta = new Vector2(395f, 470f);
+                var borderImg = cardGo.GetComponent<Image>();
+                borderImg.sprite = RuntimeSpriteFactory.DarkAgesUpgradeCardBox;
+                borderImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+                borderImg.pixelsPerUnitMultiplier = 0.45f;
+                borderImg.color = Color.white;
+                borderImg.raycastTarget = true;
 
-                var headerRt = CreateAnchoredCard("HeaderStrip", cardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(370f, 34f),
-                    GamePalette.PanelMid, GamePalette.PanelBorder);
-                var headerBg = headerRt.Find("Surface")?.GetComponent<UnityEngine.UI.Image>();
-                var catText = CreateText("CatRarity", headerRt, "TACTICAL • COMMON", 13.5f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(356f, 26f));
+                // Subtle brighten overlay & crisp outline on whole-card hover
+                var glowGo = new GameObject("HoverGlowOverlay", typeof(RectTransform), typeof(Image));
+                var glowRt = glowGo.GetComponent<RectTransform>();
+                glowRt.SetParent(cardRt, false);
+                StretchFull(glowRt, padding: 10f);
+                var glowImg = glowGo.GetComponent<Image>();
+                glowImg.sprite = RuntimeSpriteFactory.WhitePixelSprite;
+                glowImg.color = new Color(1f, 1f, 0.96f, 0.12f);
+                glowImg.raycastTarget = false;
+                glowGo.SetActive(false);
+
+                var hoverOutline = CreateHollowSelectionOutline(cardRt, 395f, 470f, 2f, Color.white);
+                hoverOutline.SetActive(false);
+
+                var catText = CreateText("CatRarity", cardRt, "TACTICAL • COMMON", 17f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.89f), new Vector2(340f, 30f));
                 catText.textWrappingMode = TextWrappingModes.NoWrap;
 
-                var nameText = CreateText("CardName", cardRt, "Upgrade Name", 24f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.82f), new Vector2(360f, 36f));
-                var tagsText = CreateText("CardTags", cardRt, "[Swarm]", 13.5f, GamePalette.NecroCyan, FontStyles.Bold, new Vector2(0.5f, 0.745f), new Vector2(360f, 24f));
-                var metaText = CreateText("CardMeta", cardRt, "", 14f, GamePalette.AmberGold, FontStyles.Italic, new Vector2(0.5f, 0.64f), new Vector2(356f, 52f));
+                var nameText = CreateText("CardName", cardRt, "Upgrade Name", 28f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.80f), new Vector2(340f, 40f));
+                var tagsText = CreateText("CardTags", cardRt, "[Swarm]", 16f, new Color(0.82f, 0.80f, 0.76f, 1f), FontStyles.Normal, new Vector2(0.5f, 0.72f), new Vector2(340f, 26f));
+                var metaText = CreateText("CardMeta", cardRt, "", 18f, new Color(0.96f, 0.88f, 0.68f, 1f), FontStyles.Bold, new Vector2(0.5f, 0.615f), new Vector2(338f, 68f));
                 metaText.alignment = TextAlignmentOptions.Top;
 
-                var effectText = CreateText("CardEffect", cardRt, "", 16.5f, GamePalette.TextPrimary, FontStyles.Normal, new Vector2(0.5f, 0.42f), new Vector2(354f, 148f));
+                var effectText = CreateText("CardEffect", cardRt, "", 20f, Color.white, FontStyles.Normal, new Vector2(0.5f, 0.305f), new Vector2(338f, 224f));
                 effectText.alignment = TextAlignmentOptions.Top;
 
-                var costText = CreateText("CardCost", cardRt, "", 14.5f, GamePalette.BloodCrimson, FontStyles.Bold, new Vector2(0.5f, 0.21f), new Vector2(354f, 56f));
-                costText.alignment = TextAlignmentOptions.Top;
-
-                var pickBtn = CreateStyledButton("SelectCardBtn", cardRt, "CHOOSE", new Vector2(0f, -196f), new Vector2(220f, 44f),
-                    GamePalette.PanelMid, GamePalette.AmberGold, GamePalette.BoneIvory, 17f);
-
                 int captured = i;
-                pickBtn.onClick.AddListener(() => OnDraftCardClicked(captured));
+                var cardBtn = cardGo.GetComponent<Button>();
+                cardBtn.targetGraphic = borderImg;
+                cardBtn.transition = Selectable.Transition.None;
+                cardBtn.onClick.AddListener(() => OnDraftCardClicked(captured));
+
+                var hover = cardGo.GetComponent<DraftCardHoverEffect>();
+                hover.hoverOverlay = glowGo;
+                hover.hoverOutline = hoverOutline;
+                hover.hoverScale = 1.04f;
 
                 _draftCards.Add(new DraftCardWidget
                 {
                     Root = cardRt.gameObject,
                     OuterBorder = borderImg,
-                    HeaderBg = headerBg,
+                    HeaderBg = null,
                     CategoryRarityText = catText,
                     NameText = nameText,
                     TagsText = tagsText,
                     MetaText = metaText,
                     EffectText = effectText,
-                    CostText = costText,
-                    Button = pickBtn
+                    CostText = null,
+                    Button = cardBtn
                 });
             }
 
@@ -1306,7 +1932,7 @@ namespace BreakMyBones
             _draftTitleText.text = isBossUnique
                 ? $"BOSS TIER {clearedTierNumber} RAZED — CHOOSE A UNIQUE BLESSING"
                 : $"TIER {clearedTierNumber} CLEARED — CHOOSE AN UPGRADE";
-            _draftTitleText.color = isBossUnique ? GamePalette.AmberGold : GamePalette.NecroCyan;
+            _draftTitleText.color = GamePalette.BoneIvory;
             _draftSubtitleText.text = isBossUnique
                 ? "Boss Milestone Special • Persists for this run only (10% Slow Motion)"
                 : "Persists for this run only • Unpicked cards stay in pool (10% Slow Motion)";
@@ -1326,31 +1952,40 @@ namespace BreakMyBones
                 w.Root.SetActive(true);
 
                 Color rCol = RunUpgradeManager.GetRarityColor(def.rarity, def.category);
-                if (w.OuterBorder != null) w.OuterBorder.color = rCol;
-                if (w.HeaderBg != null) w.HeaderBg.color = Color.Lerp(GamePalette.PanelMid, rCol, 0.18f);
+                if (w.OuterBorder != null)
+                {
+                    w.OuterBorder.sprite = RuntimeSpriteFactory.DarkAgesUpgradeCardBox;
+                    w.OuterBorder.color = Color.white;
+                }
 
                 string rarityLabel = string.Equals(def.category, "Unique", StringComparison.OrdinalIgnoreCase)
                     ? "UNIQUE BLESSING"
                     : $"{def.DisplayCategory}  •  {def.rarity.ToUpperInvariant()}";
                 w.CategoryRarityText.text = rarityLabel;
-                w.CategoryRarityText.color = rCol;
+                w.CategoryRarityText.color = Color.Lerp(GamePalette.BoneIvory, rCol, 0.72f);
 
                 w.NameText.text = def.name;
-                w.NameText.color = rCol;
+                w.NameText.color = Color.white;
 
                 w.TagsText.text = (def.tags != null && def.tags.Length > 0)
                     ? $"[{string.Join("]  [", def.tags)}]"
                     : "";
 
+                string metaLine = "";
                 if (!string.IsNullOrEmpty(def.targetUnitId))
-                    w.MetaText.text = $"Target: {def.DisplayTargetUnit}";
+                    metaLine = $"Target: {def.DisplayTargetUnit}";
                 else if (!string.IsNullOrEmpty(def.condition))
-                    w.MetaText.text = $"Condition: {def.condition}";
-                else
-                    w.MetaText.text = isBossUnique ? "Special Boss Milestone Power" : (string.Equals(def.category, "Pact", StringComparison.OrdinalIgnoreCase) ? "Double-Edged Blood Pact" : "");
+                    metaLine = $"Condition: {def.condition}";
+                else if (isBossUnique)
+                    metaLine = "Special Boss Milestone Power";
+                else if (string.Equals(def.category, "Pact", StringComparison.OrdinalIgnoreCase))
+                    metaLine = "Double-Edged Blood Pact";
 
-                w.EffectText.text = def.effect;
-                w.CostText.text = string.IsNullOrEmpty(def.cost) ? "" : $"COST: {def.cost}";
+                w.MetaText.text = metaLine;
+                w.EffectText.rectTransform.anchorMin = w.EffectText.rectTransform.anchorMax = new Vector2(0.5f, string.IsNullOrEmpty(metaLine) ? 0.36f : 0.305f);
+                w.EffectText.text = string.IsNullOrEmpty(def.cost)
+                    ? def.effect
+                    : $"{def.effect}\n\n<color=#FF7A7A><b>COST: {def.cost}</b></color>";
             }
 
             _upgradeDraftModal.SetActive(true);
@@ -1402,10 +2037,89 @@ namespace BreakMyBones
                 }
             }
 
+            // Rebuild card-by-card active upgrade cards inside HUD drawer
+            if (_hudUpgradesCardContainer != null)
+            {
+                for (int i = _hudUpgradesCardContainer.childCount - 1; i >= 0; i--)
+                    Destroy(_hudUpgradesCardContainer.GetChild(i).gameObject);
+
+                if (_hudUpgradesEmptyLabel != null)
+                    _hudUpgradesEmptyLabel.SetActive(mgr == null || count == 0);
+
+                if (mgr != null && count > 0)
+                {
+                    var list = mgr.ActiveUpgrades;
+                    for (int i = 0; i < list.Count; i++)
+                        CreateActiveUpgradeMiniCard(_hudUpgradesCardContainer, list[i]);
+                }
+            }
+
             string formatted = sb.ToString();
-            if (_hudUpgradesListText != null) _hudUpgradesListText.text = formatted;
             if (_pauseUpgradesHeaderText != null) _pauseUpgradesHeaderText.text = $"ACTIVE RUN UPGRADES ({count})";
             if (_pauseUpgradesListText != null) _pauseUpgradesListText.text = formatted;
+        }
+
+        private static void CreateActiveUpgradeMiniCard(RectTransform parent, RunUpgradeDefinition u)
+        {
+            if (u == null) return;
+            var cardGo = new GameObject($"ActiveCard_{u.id}", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            var cardRt = cardGo.GetComponent<RectTransform>();
+            cardRt.SetParent(parent, false);
+
+            var bg = cardGo.GetComponent<Image>();
+            bg.sprite = RuntimeSpriteFactory.DarkAgesUpgradeCardBox;
+            bg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            bg.pixelsPerUnitMultiplier = 0.55f;
+            bg.color = Color.white;
+            bg.raycastTarget = false;
+
+            var vlg = cardGo.GetComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(20, 20, 16, 16);
+            vlg.spacing = 4f;
+            vlg.childAlignment = TextAnchor.UpperLeft;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+
+            var fitter = cardGo.GetComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            Color rCol = RunUpgradeManager.GetRarityColor(u.rarity, u.category);
+            string rarityLabel = string.Equals(u.category, "Unique", StringComparison.OrdinalIgnoreCase)
+                ? "UNIQUE BLESSING"
+                : $"{u.DisplayCategory}  •  {u.rarity.ToUpperInvariant()}";
+
+            AddMiniCardLine(cardRt, "Rarity", rarityLabel, 13f, Color.Lerp(GamePalette.BoneIvory, rCol, 0.72f), FontStyles.Bold);
+            AddMiniCardLine(cardRt, "Name", u.name, 19f, Color.white, FontStyles.Bold);
+
+            if (!string.IsNullOrEmpty(u.targetUnitId))
+                AddMiniCardLine(cardRt, "Meta", $"Target: {u.DisplayTargetUnit}", 14f, new Color(0.96f, 0.88f, 0.68f, 1f), FontStyles.Bold);
+            else if (!string.IsNullOrEmpty(u.condition))
+                AddMiniCardLine(cardRt, "Meta", $"Condition: {u.condition}", 14f, new Color(0.96f, 0.88f, 0.68f, 1f), FontStyles.Bold);
+
+            string body = string.IsNullOrEmpty(u.cost)
+                ? u.effect
+                : $"{u.effect}\n\n<color=#FF7A7A><b>COST: {u.cost}</b></color>";
+            AddMiniCardLine(cardRt, "Effect", body, 15f, Color.white, FontStyles.Normal);
+        }
+
+        private static void AddMiniCardLine(RectTransform parent, string name, string text, float fontSize, Color color, FontStyles style)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+            var rt = go.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            var tmp = go.GetComponent<TextMeshProUGUI>();
+            var customFont = RuntimeSpriteFactory.M5x7FontAsset;
+            if (customFont != null) tmp.font = customFont;
+            tmp.text = text;
+            tmp.fontSize = customFont != null ? fontSize * 1.25f : fontSize;
+            tmp.color = color;
+            tmp.fontStyle = style;
+            tmp.alignment = TextAlignmentOptions.Left;
+            tmp.textWrappingMode = TextWrappingModes.Normal;
+            tmp.raycastTarget = false;
         }
 
         private void BuildResetConfirmModal(RectTransform parent)
@@ -1590,8 +2304,10 @@ namespace BreakMyBones
             rt.sizeDelta = size;
 
             var tmp = go.GetComponent<TextMeshProUGUI>();
+            var customFont = RuntimeSpriteFactory.M5x7FontAsset;
+            if (customFont != null) tmp.font = customFont;
             tmp.text = content;
-            tmp.fontSize = fontSize;
+            tmp.fontSize = customFont != null ? fontSize * 1.25f : fontSize;
             tmp.color = color;
             tmp.fontStyle = style;
             tmp.alignment = TextAlignmentOptions.Center;

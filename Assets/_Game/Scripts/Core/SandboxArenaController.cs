@@ -660,8 +660,10 @@ namespace BreakMyBones
             rt.sizeDelta = boxSize;
 
             var tmp = go.GetComponent<TextMeshProUGUI>();
+            var customFont = RuntimeSpriteFactory.M5x7FontAsset;
+            if (customFont != null) tmp.font = customFont;
             tmp.text = text;
-            tmp.fontSize = size;
+            tmp.fontSize = customFont != null ? size * 1.08f : size;
             tmp.fontStyle = style;
             tmp.color = color;
             tmp.alignment = TextAlignmentOptions.Center;
