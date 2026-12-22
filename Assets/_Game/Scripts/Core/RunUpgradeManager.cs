@@ -64,7 +64,9 @@ namespace BreakMyBones
             "fragile_tide", "heavy_bones", "glass_bow", "rotting_fury", "blood_debt", "bloody_siege",
             "mass_excavation", "siege_shield", "barbed_bone_arrow", "reaping_cleave",
             "bone_swarm", "castle_shadow", "shot_from_the_shadows", "last_breath_fury",
-            "siege_pressure", "rhythm_of_slaughter"
+            "siege_pressure", "rhythm_of_slaughter",
+            "cursed_splinter", "dark_commander", "bone_shrapnel", "call_of_betrayal",
+            "grave_flood", "bone_behemoth", "soul_chain", "cursed_ground"
         };
 
         private int _baseSummonCount;

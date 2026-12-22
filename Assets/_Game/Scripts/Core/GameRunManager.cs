@@ -160,6 +160,208 @@ namespace BreakMyBones
         private readonly List<UnitAgent> _castleAttackersCache = new List<UnitAgent>(64);
         private readonly Dictionary<ICombatTarget, int> _siegeAttackCounts = new Dictionary<ICombatTarget, int>(256);
 
+        // Bounded, deferred reactions: never spawn or recursively damage from a death callback.
+        private struct UpgradeReaction
+        {
+            public Vector2 Position;
+            public float Damage;
+            public int Kind; // 0 = skeleton death, 1 = guard death, 2 = secondary blast, 3 = soul chain
+            public string ArchetypeId;
+            public int PrimaryId;
+        }
+        private struct CursedZone
+        {
+            public Vector2 Position;
+            public float Expires;
+            public SpriteRenderer Visual;
+        }
+        private readonly Queue<UpgradeReaction> _upgradeReactions = new Queue<UpgradeReaction>(128);
+        private readonly List<CursedZone> _cursedZones = new List<CursedZone>(96);
+        private readonly Stack<SpriteRenderer> _zoneVisualPool = new Stack<SpriteRenderer>(96);
+        private readonly List<UnitAgent> _blastTargets = new List<UnitAgent>(224);
+        private readonly List<UnitAgent> _commanders = new List<UnitAgent>(16);
+        private int _paidSummons;
+        private float _graveFloodUntil;
+        public bool GraveFloodActive => RunUpgradeManager.IsActive("grave_flood") && Time.time < _graveFloodUntil;
+
+        private void RebuildCommanderCache()
+        {
+            _commanders.Clear();
+            if (!RunUpgradeManager.IsActive("dark_commander")) return;
+            for (int i = 0; i < _activeSkeletons.Count; i++)
+                if (_activeSkeletons[i].CommanderAuraActive) _commanders.Add(_activeSkeletons[i]);
+        }
+
+        public bool HasCommanderAura(Vector2 pos, int receiverId)
+        {
+            for (int i = 0; i < _commanders.Count; i++)
+            {
+                var u = _commanders[i];
+                if (u.AgentId != receiverId && u.CommanderAuraActive && (u.Position - pos).sqrMagnitude <= 9f) return true;
+            }
+            return false;
+        }
+
+        public bool IsOnCursedGround(Vector2 pos)
+        {
+            for (int i = 0; i < _cursedZones.Count; i++)
+                if (_cursedZones[i].Expires > Time.time && (_cursedZones[i].Position - pos).sqrMagnitude <= 4f)
+                    return true;
+            return false;
+        }
+
+        private void AddCursedZone(Vector2 pos)
+        {
+            // Bound sprite count on long endless runs. Overlapping zones never stack.
+            if (_cursedZones.Count >= 96) RemoveCursedZone(0);
+            SpriteRenderer visual;
+            if (_zoneVisualPool.Count > 0) visual = _zoneVisualPool.Pop();
+            else
+            {
+                var go = new GameObject("Cursed Ground");
+                go.transform.SetParent(transform, false);
+                visual = go.AddComponent<SpriteRenderer>();
+                visual.sprite = RuntimeSpriteFactory.ShadowSprite;
+                visual.sortingLayerName = "VFX";
+                visual.sortingOrder = -10;
+                visual.color = new Color(0.44f, 0.16f, 0.68f, 0.26f);
+                // ShadowSprite has a 1:0.5 world size before scaling.
+                go.transform.localScale = new Vector3(4f, 8f, 1f);
+            }
+            visual.transform.position = pos;
+            visual.gameObject.SetActive(true);
+            _cursedZones.Add(new CursedZone { Position = pos, Expires = Time.time + 6f, Visual = visual });
+        }
+
+        private void RemoveCursedZone(int index)
+        {
+            var visual = _cursedZones[index].Visual;
+            visual.gameObject.SetActive(false);
+            _zoneVisualPool.Push(visual);
+            _cursedZones.RemoveAt(index);
+        }
+
+        public void QueueSoulChain(UnitAgent primary, float damage)
+        {
+            if (State != GameRunState.Playing || primary == null || primary.Team != TeamId.Defender ||
+                !RunUpgradeManager.IsActive("soul_chain")) return;
+            _upgradeReactions.Enqueue(new UpgradeReaction
+            {
+                Kind = 3, Position = primary.Position, PrimaryId = primary.AgentId, Damage = damage * 0.60f
+            });
+        }
+
+        private void ProcessUpgradeReactions()
+        {
+            for (int i = _cursedZones.Count - 1; i >= 0; i--)
+                if (_cursedZones[i].Expires <= Time.time) RemoveCursedZone(i);
+            // Work budget per frame; pending reactions are retained, not dropped.
+            int budget = Mathf.Min(48, _upgradeReactions.Count);
+            for (int i = 0; i < budget && _upgradeReactions.Count > 0 && State == GameRunState.Playing; i++)
+            {
+                var r = _upgradeReactions.Dequeue();
+                switch (r.Kind)
+                {
+                    case 0:
+                        if (RunUpgradeManager.IsActive("bone_behemoth"))
+                        {
+                            UnitAgent nearest = null;
+                            float best = float.PositiveInfinity;
+                            for (int j = 0; j < _activeSkeletons.Count; j++)
+                            {
+                                var u = _activeSkeletons[j];
+                                float d = (u.Position - r.Position).sqrMagnitude;
+                                if (u.CanAbsorbBone && d < best) { nearest = u; best = d; }
+                            }
+                            nearest?.AbsorbBone();
+                        }
+                        if (RunUpgradeManager.IsActive("bone_shrapnel"))
+                            ApplyShrapnel(r.Position, r.Damage, radius: 2.2f, secondary: false);
+                        break;
+                    case 1:
+                        if (RunUpgradeManager.IsActive("cursed_ground")) AddCursedZone(r.Position);
+                        if (RunUpgradeManager.IsActive("call_of_betrayal") && _activeSkeletons.Count < 420 &&
+                            UnityEngine.Random.value < 0.35f)
+                        {
+                            int card = r.ArchetypeId == "guard_knight" || r.ArchetypeId == "guard_templar" ? 2 :
+                                r.ArchetypeId == "guard_axeman" ? 3 : 0;
+                            SpawnSingleSkeleton(r.Position, card, isBonusTwin: true);
+                            VfxPoolManager.Instance?.PlayImpactSparks(r.Position, GamePalette.SoulViolet, 5);
+                        }
+                        break;
+                    case 2: ApplyShrapnel(r.Position, r.Damage, radius: 1.3f, secondary: true); break;
+                    case 3: ApplySoulChain(r); break;
+                }
+            }
+        }
+
+        private void ApplyShrapnel(Vector2 pos, float damage, float radius, bool secondary)
+        {
+            VfxPoolManager.Instance?.PlayImpactSparks(pos, GamePalette.SoulViolet, secondary ? 4 : 8);
+            // Snapshot candidates, because a unit can release itself immediately on death.
+            _blastTargets.Clear();
+            for (int i = 0; i < _activeGuards.Count; i++)
+            {
+                var g = _activeGuards[i];
+                if (g.IsAlive && (g.Position - pos).sqrMagnitude <= radius * radius) _blastTargets.Add(g);
+            }
+            for (int i = 0; i < _blastTargets.Count; i++)
+            {
+                var g = _blastTargets[i];
+                if (!g.IsAlive) continue;
+                Vector2 hitPos = g.Position;
+                g.TakeDamage(damage, pos);
+                RecordDamageDealt(TeamId.Skeleton, damage);
+                if (!secondary && !g.IsAlive)
+                    _upgradeReactions.Enqueue(new UpgradeReaction { Kind = 2, Position = hitPos, Damage = damage * 0.50f });
+            }
+            var bars = BattleGridManager.Instance?.Barricades;
+            if (bars == null) return;
+            for (int i = 0; i < bars.Count; i++)
+            {
+                var b = bars[i];
+                if (b != null && b.IsAlive && Vector2.Distance(pos, b.Position) <= radius + b.BodyRadius)
+                {
+                    b.TakeDamage(damage, pos);
+                    RecordDamageDealt(TeamId.Skeleton, damage);
+                }
+            }
+        }
+
+        private void ApplySoulChain(UpgradeReaction r)
+        {
+            Vector2 pos = r.Position;
+            int previousId = -1;
+            for (int bounce = 0; bounce < 2; bounce++)
+            {
+                UnitAgent nearest = null;
+                float best = 9f;
+                for (int i = 0; i < _activeGuards.Count; i++)
+                {
+                    var g = _activeGuards[i];
+                    if (!g.IsAlive || g.AgentId == r.PrimaryId || g.AgentId == previousId) continue;
+                    float d = (g.Position - pos).sqrMagnitude;
+                    if (d <= best) { best = d; nearest = g; }
+                }
+                if (nearest == null) break;
+                Vector2 hitPos = nearest.Position;
+                previousId = nearest.AgentId;
+                nearest.ApplySoulCurse();
+                nearest.TakeDamage(r.Damage, pos);
+                RecordDamageDealt(TeamId.Skeleton, r.Damage);
+                VfxPoolManager.Instance?.PlayImpactSparks(hitPos, GamePalette.SoulViolet, 5);
+                pos = hitPos;
+            }
+        }
+
+        private void ClearUpgradeReactions()
+        {
+            _upgradeReactions.Clear();
+            _blastTargets.Clear();
+            _commanders.Clear();
+            for (int i = _cursedZones.Count - 1; i >= 0; i--) RemoveCursedZone(i);
+        }
+
         private void RebuildSiegePressure()
         {
             _siegeAttackCounts.Clear();
@@ -192,6 +394,10 @@ namespace BreakMyBones
                         ally.GrantLastBreath();
                 }
             }
+            if (unit.Team == TeamId.Skeleton && (RunUpgradeManager.IsActive("bone_shrapnel") || RunUpgradeManager.IsActive("bone_behemoth")))
+                _upgradeReactions.Enqueue(new UpgradeReaction { Kind = 0, Position = unit.Position, Damage = unit.MaxHealth * 0.40f });
+            if (unit.Team == TeamId.Defender && (RunUpgradeManager.IsActive("call_of_betrayal") || RunUpgradeManager.IsActive("cursed_ground")))
+                _upgradeReactions.Enqueue(new UpgradeReaction { Kind = 1, Position = unit.Position, ArchetypeId = unit.Archetype?.unitId });
             if (RunUpgradeManager.Instance != null && RunUpgradeManager.Instance.RegisterBattleDeath())
                 VfxPoolManager.Instance?.SpawnFloatingText(unit.Position, "FRENZY!", GamePalette.NecroCyan, 1.1f);
         }
@@ -683,6 +889,20 @@ namespace BreakMyBones
             if (RunUpgradeManager.IsActive("blood_debt") && UnityEngine.Random.value < 0.40f)
                 SpawnRunBonusCopy(worldPos, cardIndex, "Blood Debt!");
 
+            if (RunUpgradeManager.IsActive("grave_flood") && ++_paidSummons % 5 == 0)
+            {
+                _graveFloodUntil = Time.time + 3f;
+                for (int i = 0; i < 4 && _activeSkeletons.Count < 420; i++)
+                {
+                    Vector2 offset = UnityEngine.Random.insideUnitCircle * 1.1f;
+                    var grid = BattleGridManager.Instance;
+                    Vector2 pos = grid != null && grid.IsValidSummonPosition(worldPos + offset) ? worldPos + offset : worldPos;
+                    SpawnSingleSkeleton(pos, 0, isBonusTwin: true);
+                    _activeSkeletons[_activeSkeletons.Count - 1].GrantGraveRunner();
+                }
+                VfxPoolManager.Instance?.SpawnFloatingText(worldPos, "GRAVE FLOOD!", GamePalette.SoulViolet, 1.1f);
+            }
+
             float cd = GetCardEffectiveCooldown(cardIndex);
             SummonCooldownDuration = cd;
             SummonCooldownRemaining = cd;
@@ -796,12 +1016,12 @@ namespace BreakMyBones
             Sprite[] impactEffectFrames = null,
             float impactEffectScale = 1f,
             int maxPierceTargets = 1,
-            Color? tint = null)
+            Color? tint = null, UnitAgent source = null)
         {
             if (_projectilePool == null) return;
             var proj = _projectilePool.Get();
             proj.Launch(sprite, ownerTeam, startPos, targetPos, lockedTarget, damage, speed, arcHeight, OnProjectileFinished,
-                flightFrames, aoeRadius, slowFactor, slowDuration, impactEffectFrames, impactEffectScale, maxPierceTargets, tint);
+                flightFrames, aoeRadius, slowFactor, slowDuration, impactEffectFrames, impactEffectScale, maxPierceTargets, tint, source);
             _activeProjectiles.Add(proj);
         }
 
@@ -908,6 +1128,7 @@ namespace BreakMyBones
             }
             RebuildSpatialGrid();
             RebuildSiegePressure();
+            RebuildCommanderCache();
 
             // Tick skeletons & guards (iterate backward safely in case death releases mid-tick)
             for (int i = _activeSkeletons.Count - 1; i >= 0; i--)
@@ -939,6 +1160,8 @@ namespace BreakMyBones
                 if (i < _activeSpellEffects.Count)
                     _activeSpellEffects[i].TickEffect(dt);
             }
+
+            if (State == GameRunState.Playing) ProcessUpgradeReactions();
 
             if (!sandboxMode && State == GameRunState.Playing && useTieredArenaMode && CastleController.Instance != null && CastleController.Instance.IsAlive)
             {
@@ -1281,6 +1504,8 @@ namespace BreakMyBones
 
             var castle = CastleController.Instance;
             Vector2 castlePos = castle != null ? castle.Position : Vector2.zero;
+
+            ClearUpgradeReactions();
 
             // 1. Clear leftover old-tier guards, reserves & projectiles so the next tier spawns its own fresh garrison
             _castleReserveQueue.Clear();
@@ -1792,6 +2017,9 @@ namespace BreakMyBones
 
         private void ClearAllActiveEntities()
         {
+            ClearUpgradeReactions();
+            _paidSummons = 0;
+            _graveFloodUntil = 0f;
             _castleReserveQueue.Clear();
             _reserveDeployAccumulator = 0f;
             _reserveGateCursor = 0;

@@ -15,6 +15,24 @@ namespace BreakMyBones
 
         private SpriteRenderer _renderer;
         private TeamId _ownerTeam;
+        private UnitAgent _source;
+        private int _sourceGeneration;
+        private bool _chainTriggered;
+        private UnitAgent LiveSource => _source != null && _source.IsAlive && _source.SpawnGeneration == _sourceGeneration ? _source : null;
+
+        private void ApplyProjectileHit(ICombatTarget target, Vector2 origin)
+        {
+            if (_ownerTeam == TeamId.Skeleton && RunUpgradeManager.IsActive("soul_chain") && target is UnitAgent cursed)
+            {
+                cursed.ApplySoulCurse();
+                if (!_chainTriggered)
+                {
+                    _chainTriggered = true;
+                    GameRunManager.Instance?.QueueSoulChain(cursed, _damage);
+                }
+            }
+            UnitAgent.ApplyTypedDamage(target, _damage, origin, ranged: true, source: LiveSource);
+        }
         private Vector2 _startPos;
         private Vector2 _targetPos;
         private Vector2 _prevVisualPos;
@@ -62,9 +80,12 @@ namespace BreakMyBones
             Sprite[] impactEffectFrames = null,
             float impactEffectScale = 1f,
             int maxPierceTargets = 1,
-            Color? tint = null)
+            Color? tint = null, UnitAgent source = null)
         {
             _ownerTeam = ownerTeam;
+            _source = source;
+            _sourceGeneration = source != null ? source.SpawnGeneration : 0;
+            _chainTriggered = false;
             _startPos = startPos;
             _prevVisualPos = startPos;
             _lockedTarget = lockedTarget;
@@ -197,7 +218,7 @@ namespace BreakMyBones
                         if (victim is UnitAgent ua)
                         {
                             if (!_piercedIds.Add(ua.AgentId)) continue;
-                            UnitAgent.ApplyTypedDamage(ua, _damage, _startPos, ranged: true);
+                            ApplyProjectileHit(ua, _startPos);
                             GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
                             VfxPoolManager.Instance?.PlayImpactSparks(ua.Position, GamePalette.AmberGold, 4);
                             _piercedCount++;
@@ -292,7 +313,7 @@ namespace BreakMyBones
                 {
                     var victim = SharedAoeBuffer[i];
                     if (victim == null || !victim.IsAlive) continue;
-                    UnitAgent.ApplyTypedDamage(victim, _damage, impactPos, ranged: true);
+                    ApplyProjectileHit(victim, impactPos);
                     GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
                     if (_slowDuration > 0f && victim is UnitAgent ua)
                         ua.ApplySlow(_slowFactor, _slowDuration);
@@ -312,7 +333,7 @@ namespace BreakMyBones
             }
             else if (hitTarget != null && hitTarget.IsAlive && hitTarget.Team != _ownerTeam)
             {
-                UnitAgent.ApplyTypedDamage(hitTarget, _damage, _startPos, ranged: true);
+                ApplyProjectileHit(hitTarget, _startPos);
                 GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
                 if (_slowDuration > 0f && hitTarget is UnitAgent ua)
                     ua.ApplySlow(_slowFactor, _slowDuration);
