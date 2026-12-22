@@ -575,7 +575,8 @@ namespace BreakMyBones
         {
             float baseCd = GetCardInfo(index).BaseCooldown;
             float rateMult = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.SummonRateMultiplier : 1f;
-            return Mathf.Max(0.08f, baseCd / Mathf.Max(0.5f, rateMult));
+            float runMult = RunUpgradeManager.Instance != null ? RunUpgradeManager.Instance.SummonCooldownMultiplier : 1f;
+            return Mathf.Max(0.08f, baseCd / Mathf.Max(0.5f, rateMult) * runMult);
         }
 
         public bool SelectSkeletonCard(int index)
@@ -638,12 +639,29 @@ namespace BreakMyBones
                 VfxPoolManager.Instance?.SpawnFloatingText(twinPos, "Twin Summon!", GamePalette.NecroCyan, 0.85f);
             }
 
+            // Run upgrades grant free copies without charging energy or invoking this method again.
+            var runUpgrades = RunUpgradeManager.Instance;
+            if (cardIndex == 0 && runUpgrades != null && runUpgrades.RegisterBaseSummon())
+                SpawnRunBonusCopy(worldPos, 0, "Mass Excavation!");
+            if (RunUpgradeManager.IsActive("blood_debt") && UnityEngine.Random.value < 0.40f)
+                SpawnRunBonusCopy(worldPos, cardIndex, "Blood Debt!");
+
             float cd = GetCardEffectiveCooldown(cardIndex);
             SummonCooldownDuration = cd;
             SummonCooldownRemaining = cd;
 
             ProceduralSfx.Instance?.PlaySummon();
             return true;
+        }
+
+        private void SpawnRunBonusCopy(Vector2 worldPos, int cardIndex, string label)
+        {
+            if (_activeSkeletons.Count >= 420) return;
+            Vector2 offset = UnityEngine.Random.insideUnitCircle.normalized * 0.42f;
+            var grid = BattleGridManager.Instance;
+            Vector2 pos = grid != null && grid.IsValidSummonPosition(worldPos + offset) ? worldPos + offset : worldPos;
+            SpawnSingleSkeleton(pos, cardIndex, isBonusTwin: true);
+            VfxPoolManager.Instance?.SpawnFloatingText(pos, label, GamePalette.NecroCyan, 0.85f);
         }
 
         private void SpawnSingleSkeleton(Vector2 worldPos, int cardIndex, bool isBonusTwin)
@@ -1347,6 +1365,10 @@ namespace BreakMyBones
             if (chosen != null)
             {
                 RunUpgradeManager.Instance?.SelectUpgrade(chosen);
+                // Cards affect both surviving and newly spawned units; preserve HP percentage.
+                for (int i = 0; i < _activeSkeletons.Count; i++) _activeSkeletons[i].RefreshRunUpgradeStats();
+                for (int i = 0; i < _activeGuards.Count; i++) _activeGuards[i].RefreshRunUpgradeStats();
+                EnergyChanged?.Invoke();
                 ProceduralSfx.Instance?.PlayUpgrade();
                 MilestoneBannerRequested?.Invoke($"UPGRADE SELECTED: {chosen.name.ToUpperInvariant()}", RunUpgradeManager.GetRarityColor(chosen.rarity, chosen.category));
             }

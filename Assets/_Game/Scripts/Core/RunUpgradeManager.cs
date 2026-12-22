@@ -58,6 +58,55 @@ namespace BreakMyBones
 
         public event Action ActiveUpgradesChanged;
 
+        // Phase 1: do not offer cards whose gameplay effects are not wired yet.
+        private static readonly HashSet<string> ImplementedIds = new HashSet<string>
+        {
+            "fragile_tide", "heavy_bones", "glass_bow", "rotting_fury", "blood_debt", "bloody_siege",
+            "mass_excavation", "siege_shield", "barbed_bone_arrow", "reaping_cleave"
+        };
+
+        private int _baseSummonCount;
+
+        public static bool IsActive(string id) => Instance != null && Instance.HasUpgrade(id);
+
+        public float SummonCooldownMultiplier =>
+            (HasUpgrade("fragile_tide") ? 0.70f : 1f) *
+            (HasUpgrade("blood_debt") ? 1.25f : 1f);
+
+        // Only successful paid Base Skeleton summons count; bonus copies never recurse.
+        public bool RegisterBaseSummon()
+        {
+            if (!HasUpgrade("mass_excavation")) return false;
+            _baseSummonCount++;
+            return _baseSummonCount % 3 == 0;
+        }
+
+        public void GetStatMultipliers(UnitArchetypeData unit, out float hp, out float damage,
+            out float attackSpeed, out float movement, out float range)
+        {
+            hp = damage = attackSpeed = movement = range = 1f;
+            if (unit == null) return;
+            if (unit.team == TeamId.Defender)
+            {
+                if (HasUpgrade("bloody_siege")) { damage *= 1.40f; attackSpeed *= 1.20f; }
+                return;
+            }
+
+            if (HasUpgrade("fragile_tide")) hp *= 0.75f;
+            if (HasUpgrade("heavy_bones") && !unit.isRanged)
+            {
+                hp *= 1.45f; damage *= 1.25f; movement *= 0.80f;
+            }
+            if (HasUpgrade("glass_bow") && unit.isRanged)
+            {
+                attackSpeed *= 1.40f; range *= 1.20f;
+            }
+            if (HasUpgrade("rotting_fury")) { damage *= 1.50f; movement *= 1.25f; }
+            if (HasUpgrade("bloody_siege")) { damage *= 1.65f; attackSpeed *= 1.30f; movement *= 1.20f; }
+            if (unit.unitId == "skeleton_base" && HasUpgrade("mass_excavation")) movement *= 1.20f;
+            if (unit.unitId == "skeleton_archer" && HasUpgrade("barbed_bone_arrow")) range *= 1.20f;
+        }
+
         private void Awake()
         {
             if (Instance != null && Instance != this)
@@ -98,6 +147,7 @@ namespace BreakMyBones
 
         public void ResetRunUpgrades()
         {
+            _baseSummonCount = 0;
             if (_activeUpgrades.Count == 0 && _activeIds.Count == 0)
                 return;
 
@@ -108,7 +158,7 @@ namespace BreakMyBones
 
         public void SelectUpgrade(RunUpgradeDefinition def)
         {
-            if (def == null || string.IsNullOrEmpty(def.id) || _activeIds.Contains(def.id))
+            if (def == null || string.IsNullOrEmpty(def.id) || !ImplementedIds.Contains(def.id) || _activeIds.Contains(def.id))
                 return;
 
             _activeIds.Add(def.id);
@@ -153,7 +203,7 @@ namespace BreakMyBones
             for (int i = 0; i < _allUpgrades.Count; i++)
             {
                 var def = _allUpgrades[i];
-                if (_activeIds.Contains(def.id)) continue;
+                if (!ImplementedIds.Contains(def.id) || _activeIds.Contains(def.id)) continue;
 
                 bool isUnique = string.Equals(def.category, "Unique", StringComparison.OrdinalIgnoreCase);
                 if (uniqueOnly != isUnique) continue;

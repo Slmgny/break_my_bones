@@ -40,9 +40,12 @@ namespace BreakMyBones
         public float DamageReduction { get; private set; }
         public bool HasRebirthAvailable { get; private set; }
         private float _bonusAttackRange;
+        private float _baseMaxHealth, _baseDamage, _baseAttackSpeed, _baseMoveSpeed;
+        private float _runAttackRangeMultiplier = 1f;
+        private bool _runHealthDecay;
 
         private bool IsRangedUnit => Archetype != null && Archetype.isRanged;
-        private float EffectiveAttackRange => (Archetype != null ? Archetype.attackRange : 0.95f) + _bonusAttackRange;
+        private float EffectiveAttackRange => ((Archetype != null ? Archetype.attackRange : 0.95f) + _bonusAttackRange) * _runAttackRangeMultiplier;
 
         private Vector2 _guardPostOrigin;
         private bool _hasPatrolRoute;
@@ -145,9 +148,14 @@ namespace BreakMyBones
             AttackDamage = archetype.attackDamage * dmgMult;
             AttacksPerSecond = archetype.attacksPerSecond * atkSpdMult;
             MoveSpeed = archetype.moveSpeed * moveSpdMult;
+            _baseMaxHealth = MaxHealth;
+            _baseDamage = AttackDamage;
+            _baseAttackSpeed = AttacksPerSecond;
+            _baseMoveSpeed = MoveSpeed;
             DamageReduction = Mathf.Clamp(armorReduction, 0f, 0.65f);
             HasRebirthAvailable = canRebirth;
             _bonusAttackRange = bonusAttackRange;
+            RefreshRunUpgradeStats();
             _bonusMinionsPerCast = Mathf.Max(0, bonusMinionsPerCast);
             _slowTimer = 0f;
             _slowFactor = 1f;
@@ -204,6 +212,40 @@ namespace BreakMyBones
             {
                 EnterMarching();
             }
+        }
+
+        // Recompute from permanent stats (never multiply an already modified value).
+        public void RefreshRunUpgradeStats()
+        {
+            if (Archetype == null || State == UnitState.Dying || CurrentHealth <= 0f) return;
+            float ratio = MaxHealth > 0f ? CurrentHealth / MaxHealth : 1f;
+            float hp = 1f, damage = 1f, attackSpeed = 1f, movement = 1f, range = 1f;
+            var mgr = RunUpgradeManager.Instance;
+            if (mgr != null)
+                mgr.GetStatMultipliers(Archetype, out hp, out damage, out attackSpeed, out movement, out range);
+            MaxHealth = _baseMaxHealth * hp;
+            CurrentHealth = MaxHealth * Mathf.Clamp01(ratio);
+            AttackDamage = _baseDamage * damage;
+            AttacksPerSecond = _baseAttackSpeed * attackSpeed;
+            MoveSpeed = _baseMoveSpeed * movement;
+            _runAttackRangeMultiplier = range;
+            _runHealthDecay = Team == TeamId.Skeleton && RunUpgradeManager.IsActive("rotting_fury");
+            UpdateHealthBar();
+        }
+
+        private bool HasSpecialization(string unitId, string upgradeId) =>
+            Team == TeamId.Skeleton && Archetype != null && Archetype.unitId == unitId &&
+            RunUpgradeManager.IsActive(upgradeId);
+
+        // Typed combat damage without changing ICombatTarget or existing callers outside combat.
+        public static void ApplyTypedDamage(ICombatTarget victim, float amount, Vector2 origin, bool ranged)
+        {
+            if (victim is UnitAgent unit && unit.Team == TeamId.Skeleton)
+            {
+                if (!ranged && unit.IsRangedUnit && RunUpgradeManager.IsActive("glass_bow")) amount *= 1.50f;
+                if (ranged && unit.HasSpecialization("skeleton_armored", "siege_shield")) amount *= 0.70f;
+            }
+            victim.TakeDamage(amount, origin);
         }
 
         public void ConfigurePatrol(Vector2 anchorPos, float patrolRadius)
@@ -274,6 +316,18 @@ namespace BreakMyBones
             {
                 EnterDying();
                 return;
+            }
+
+            // Silent health decay: do not use TakeDamage each frame (minimum hit, sparks and audio).
+            if (_runHealthDecay && dt > 0f)
+            {
+                CurrentHealth = Mathf.Max(0f, CurrentHealth - MaxHealth * 0.04f * dt);
+                UpdateHealthBar();
+                if (CurrentHealth <= 0f)
+                {
+                    if (!TryRebirth()) EnterDying();
+                    return;
+                }
             }
 
             if (_isBeingKnockedBack)
@@ -976,7 +1030,7 @@ namespace BreakMyBones
                 var victim = SharedHitBuffer[i];
                 if (victim != null && victim.IsAlive)
                 {
-                    victim.TakeDamage(dmg, Position);
+                    ApplyTypedDamage(victim, dmg, Position, ranged: false);
                     GameRunManager.Instance?.RecordDamageDealt(Team, dmg);
                 }
             }
@@ -1123,7 +1177,7 @@ namespace BreakMyBones
                     {
                         var v = SharedHitBuffer[i];
                         if (v == null || !v.IsAlive) continue;
-                        v.TakeDamage(AttackDamage, strikePos);
+                        ApplyTypedDamage(v, AttackDamage, strikePos, ranged: true);
                         GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage);
                         if (Archetype.spellSlowDuration > 0f && v is UnitAgent ua)
                             ua.ApplySlow(Archetype.spellSlowFactor, Archetype.spellSlowDuration);
@@ -1141,7 +1195,7 @@ namespace BreakMyBones
                 }
                 else
                 {
-                    target.TakeDamage(AttackDamage, Position);
+                    ApplyTypedDamage(target, AttackDamage, Position, ranged: true);
                     GameRunManager.Instance?.RecordDamageDealt(Team, AttackDamage);
                     if (Archetype.spellSlowDuration > 0f && target is UnitAgent ua)
                         ua.ApplySlow(Archetype.spellSlowFactor, Archetype.spellSlowDuration);
@@ -1200,7 +1254,9 @@ namespace BreakMyBones
                     target,
                     AttackDamage,
                     Archetype.projectileSpeed,
-                    Archetype.projectileArcHeight);
+                    Archetype.projectileArcHeight,
+                    slowFactor: HasSpecialization("skeleton_archer", "barbed_bone_arrow") ? 0.75f : 1f,
+                    slowDuration: HasSpecialization("skeleton_archer", "barbed_bone_arrow") ? 2f : 0f);
                 ProceduralSfx.Instance?.PlayBowShoot();
             }
         }
@@ -1215,7 +1271,8 @@ namespace BreakMyBones
 
             TeamId enemyTeam = Team == TeamId.Skeleton ? TeamId.Defender : TeamId.Skeleton;
             float reach = Archetype.attackRange + 0.42f;
-            int maxHits = Mathf.Max(1, Archetype.maxCleaveTargets);
+            bool reaping = HasSpecialization("skeleton_greatsword", "reaping_cleave");
+            int maxHits = Mathf.Clamp(Archetype.maxCleaveTargets + (reaping ? 2 : 0), 1, SharedHitBuffer.Length);
 
             int hitCount = BattleGridManager.Instance.SpatialGrid.QueryMeleeArc(
                 Position,
@@ -1242,8 +1299,11 @@ namespace BreakMyBones
                 var victim = SharedHitBuffer[i];
                 if (victim != null && victim.IsAlive && victim.Team != Team)
                 {
-                    float dmg = i == 0 ? AttackDamage : AttackDamage * 0.75f;
-                    victim.TakeDamage(dmg, Position);
+                    float dmg = i == 0 ? AttackDamage : AttackDamage * (reaping ? 0.60f : 0.75f);
+                    if (victim.IsStructure && HasSpecialization("skeleton_armored", "siege_shield")) dmg *= 1.35f;
+                    ApplyTypedDamage(victim, dmg, Position, ranged: false);
+                    if (reaping && victim is UnitAgent && !victim.IsAlive)
+                        Heal(MaxHealth * 0.15f);
                     GameRunManager.Instance?.RecordDamageDealt(Team, dmg);
                     if (Team == TeamId.Skeleton && ReferenceEquals(victim, CastleController.Instance))
                         _recentCastleHitTimer = 3.5f;
@@ -1564,16 +1624,7 @@ namespace BreakMyBones
 
             if (CurrentHealth <= 0f)
             {
-                // Keystone check: Undying Bones rebirth chance!
-                if (Team == TeamId.Skeleton && HasRebirthAvailable)
-                {
-                    HasRebirthAvailable = false;
-                    CurrentHealth = MaxHealth * 0.45f;
-                    UpdateHealthBar();
-                    VfxPoolManager.Instance?.PlaySummonBurst(Position, isElite: true);
-                    VfxPoolManager.Instance?.SpawnFloatingText(Position, "Reborn!", GamePalette.NecroCyan, 0.9f);
-                    return;
-                }
+                if (TryRebirth()) return;
 
                 EnterDying();
             }
@@ -1584,6 +1635,17 @@ namespace BreakMyBones
                     State = UnitState.Engaging;
                 }
             }
+        }
+
+        private bool TryRebirth()
+        {
+            if (Team != TeamId.Skeleton || !HasRebirthAvailable) return false;
+            HasRebirthAvailable = false;
+            CurrentHealth = MaxHealth * 0.45f;
+            UpdateHealthBar();
+            VfxPoolManager.Instance?.PlaySummonBurst(Position, isElite: true);
+            VfxPoolManager.Instance?.SpawnFloatingText(Position, "Reborn!", GamePalette.NecroCyan, 0.9f);
+            return true;
         }
 
         private void EnterDying()

@@ -197,7 +197,7 @@ namespace BreakMyBones
                         if (victim is UnitAgent ua)
                         {
                             if (!_piercedIds.Add(ua.AgentId)) continue;
-                            ua.TakeDamage(_damage, _startPos);
+                            UnitAgent.ApplyTypedDamage(ua, _damage, _startPos, ranged: true);
                             GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
                             VfxPoolManager.Instance?.PlayImpactSparks(ua.Position, GamePalette.AmberGold, 4);
                             _piercedCount++;
@@ -292,7 +292,7 @@ namespace BreakMyBones
                 {
                     var victim = SharedAoeBuffer[i];
                     if (victim == null || !victim.IsAlive) continue;
-                    victim.TakeDamage(_damage, impactPos);
+                    UnitAgent.ApplyTypedDamage(victim, _damage, impactPos, ranged: true);
                     GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
                     if (_slowDuration > 0f && victim is UnitAgent ua)
                         ua.ApplySlow(_slowFactor, _slowDuration);
@@ -312,7 +312,7 @@ namespace BreakMyBones
             }
             else if (hitTarget != null && hitTarget.IsAlive && hitTarget.Team != _ownerTeam)
             {
-                hitTarget.TakeDamage(_damage, _startPos);
+                UnitAgent.ApplyTypedDamage(hitTarget, _damage, _startPos, ranged: true);
                 GameRunManager.Instance?.RecordDamageDealt(_ownerTeam, _damage);
                 if (_slowDuration > 0f && hitTarget is UnitAgent ua)
                     ua.ApplySlow(_slowFactor, _slowDuration);
