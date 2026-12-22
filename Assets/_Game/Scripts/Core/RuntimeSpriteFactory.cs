@@ -14,6 +14,45 @@ namespace BreakMyBones
         private static Sprite _soulOrbSprite;
         private static Sprite _circleParticle;
         private static Sprite _alertExclamation;
+        private static Sprite _necromancerCrest;
+
+        // Original tiny crown-and-skull insignia, built once and shared by the title UI.
+        public static Sprite NecromancerCrest
+        {
+            get
+            {
+                if (_necromancerCrest == null)
+                {
+                    string[] rows =
+                    {
+                        ".....................",
+                        "....H.....H.....H....",
+                        "....HH...HHH...HH....",
+                        "....HHH.HHHHH.HHH....",
+                        ".....HHHHHHHHHHH.....",
+                        ".....OOOOOOOOOOO.....",
+                        "....OXXXXXXXXXXXO....",
+                        "...OXXXXXXXXXXXXXO...",
+                        "..OXXXXXXXXXXXXXXXO..",
+                        "..OXXOOOXXXXXOOOXXO..",
+                        "..OXOOOOOXXXOOOOOXO..",
+                        "..OXOOOOOXXXOOOOOXO..",
+                        "...OXXXXXO OXXXXXO...",
+                        "...OXXXXXOOOXXXXXO...",
+                        "....OXXXXXXXXXXXO....",
+                        ".....OXXXXXXXXXO.....",
+                        ".....OXOXOXOXOXO.....",
+                        ".....OXOXOXOXOXO.....",
+                        ".....OOOOOOOOOOO.....",
+                        ".......O...O.........",
+                        "....................."
+                    };
+                    _necromancerCrest = BuildFromAscii(rows, GamePalette.AbyssBg, GamePalette.BoneIvory,
+                        GamePalette.AmberGold, 21f);
+                }
+                return _necromancerCrest;
+            }
+        }
 
         public static Sprite WhitePixelSprite
         {

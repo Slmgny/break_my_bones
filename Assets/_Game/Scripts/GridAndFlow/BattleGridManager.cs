@@ -73,6 +73,13 @@ namespace BreakMyBones
         public Sprite[] bushAndRockSprites;
         public Material hitFlashMaterial;
 
+        [Header("Atmospheric Arena Art")]
+        [Tooltip("One baked decorative sprite for flat arenas. Does not change terrain or navigation.")]
+        public bool enhanceFlatArenaArt = true;
+        private Texture2D _arenaArtTexture;
+        private Sprite _arenaArtSprite;
+        private Material _arenaArtMaterial;
+
         private CellTerrain[,] _terrain;
         private bool[,] _barricadeBlocked;
         private readonly List<Vector2Int> _castleGoalCells = new List<Vector2Int>();
@@ -149,6 +156,141 @@ namespace BreakMyBones
 
             RebuildFlowField();
             SyncCameraBounds();
+        }
+
+        private void Start()
+        {
+            // All Awake calls have completed: use the real castle center, not script execution order.
+            if (enhanceFlatArenaArt && (flatArenaMode || (GameRunManager.Instance != null && GameRunManager.Instance.useTieredArenaMode))
+                && groundTilemap != null && _terrain != null)
+                BuildArenaArt();
+        }
+
+        private void BuildArenaArt()
+        {
+            if (_arenaArtSprite != null) return;
+            var groundRenderer = groundTilemap.GetComponent<TilemapRenderer>();
+            if (groundRenderer == null) return;
+
+            // 8-12 texels per cell at typical arena size; never exceed 1024 per side.
+            // A single static RGBA texture, no additional Tilemap, collider, light or Update loop.
+            int density = Mathf.Clamp(1024 / Mathf.Max(GridWidth, GridHeight), 4, 12);
+            int width = GridWidth * density;
+            int height = GridHeight * density;
+            var pixels = new Color32[width * height];
+            Vector2 castle = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
+            Vector2 center = (castle - Origin) / CellSize;
+            float ringRadius = Mathf.Clamp(Mathf.Min(GridWidth, GridHeight) * 0.12f, 5.5f, 8f);
+
+            for (int py = 0; py < height; py++)
+            {
+                int y = py / density;
+                float fy = (py + 0.5f) / density;
+                for (int px = 0; px < width; px++)
+                {
+                    int x = px / density;
+                    var terrain = _terrain[x, y];
+                    if (terrain == CellTerrain.ImpassableWall || terrain == CellTerrain.CastleCore) continue;
+
+                    float fx = (px + 0.5f) / density;
+                    float dx = fx - center.x;
+                    float dy = fy - center.y;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float axis = Mathf.Min(Mathf.Abs(dx), Mathf.Abs(dy));
+                    float edge = Mathf.Min(Mathf.Min(fx, GridWidth - fx), Mathf.Min(fy, GridHeight - fy));
+                    // Stable integer patchwork noise; never consumes Unity's gameplay RNG.
+                    int hash = unchecked(x * 73856093 ^ y * 19349663) & 0x7fffffff;
+                    int patchHash = unchecked((x / 5) * 83492791 ^ (y / 5) * 297121507) & 0x7fffffff;
+                    float variation = (hash % 7) / 6f;
+                    Color col = Color.Lerp(new Color(0.10f, 0.13f, 0.18f, 0.23f),
+                        new Color(0.24f, 0.20f, 0.31f, 0.31f), (patchHash % 9) / 8f);
+
+                    // Cold outer edge and faint weathered courtyard sectors.
+                    if (edge < 8f)
+                        col = Color.Lerp(col, new Color(0.045f, 0.065f, 0.09f, 0.48f), 1f - edge / 8f);
+                    if (terrain == CellTerrain.OuterSpawnZone)
+                    {
+                        col = Color.Lerp(col, new Color(0.06f, 0.36f, 0.31f, 0.44f), 0.82f);
+                        float u = fx - x - 0.5f, v = fy - y - 0.5f;
+                        if ((x + y) % 5 == 0 && Mathf.Abs(Mathf.Abs(u) + Mathf.Abs(v) - 0.25f) < 0.095f)
+                            col = new Color(0.31f, 0.85f, 0.69f, 0.60f);
+                    }
+                    else
+                    {
+                        // Four worn ceremonial avenues converge on the central fortress.
+                        if (axis < 1.55f)
+                            col = Color.Lerp(new Color(0.32f, 0.26f, 0.21f, 0.32f),
+                                new Color(0.62f, 0.49f, 0.33f, 0.40f), variation);
+                        if (Mathf.Abs(axis - 1.55f) < 0.10f)
+                            col = new Color(0.68f, 0.53f, 0.32f, 0.50f);
+
+                        // Octagonal-inspired ritual courtyard, twin bronze inlays and radial ornaments.
+                        if (d < ringRadius)
+                            col = Color.Lerp(col, new Color(0.18f, 0.18f, 0.29f, 0.37f), 0.62f);
+                        if (Mathf.Abs(d - ringRadius) < 0.12f || Mathf.Abs(d - (ringRadius + 0.68f)) < 0.09f)
+                            col = new Color(0.68f, 0.46f, 0.27f, 0.66f);
+                        if (d > ringRadius + 0.12f && d < ringRadius + 0.59f)
+                        {
+                            float angle = Mathf.Atan2(dy, dx) * Mathf.Rad2Deg;
+                            float sector = Mathf.Repeat(angle + 11.25f, 22.5f) - 11.25f;
+                            if (Mathf.Abs(sector) < 2.4f)
+                                col = new Color(0.42f, 0.72f, 0.66f, 0.66f);
+                        }
+                        // Subtle engraved stone crosses; never obstacles or enemy markers.
+                        if (axis > 2.8f && d > ringRadius + 1.5f && hash % 31 == 0)
+                        {
+                            float u = Mathf.Abs(fx - x - 0.5f), v = Mathf.Abs(fy - y - 0.5f);
+                            if ((u < 0.09f && v < 0.34f) || (v < 0.09f && u < 0.24f))
+                                col = new Color(0.42f, 0.44f, 0.51f, 0.49f);
+                        }
+                    }
+                    // Trace the precise inside edge of valid summon cells, including authored gaps.
+                    if (terrain == CellTerrain.OuterSpawnZone)
+                    {
+                        float u = fx - x, v = fy - y;
+                        bool nextL = x > 0 && _terrain[x - 1, y] == CellTerrain.CourtyardWalkable;
+                        bool nextR = x + 1 < GridWidth && _terrain[x + 1, y] == CellTerrain.CourtyardWalkable;
+                        bool nextB = y > 0 && _terrain[x, y - 1] == CellTerrain.CourtyardWalkable;
+                        bool nextT = y + 1 < GridHeight && _terrain[x, y + 1] == CellTerrain.CourtyardWalkable;
+                        if ((nextL && u < 0.14f) || (nextR && u > 0.86f) ||
+                            (nextB && v < 0.14f) || (nextT && v > 0.86f))
+                            col = new Color(0.25f, 0.76f, 0.60f, 0.79f);
+                    }
+                    pixels[py * width + px] = col;
+                }
+            }
+
+            _arenaArtTexture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "Baked Necromancer Courtyard Art",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            _arenaArtTexture.SetPixels32(pixels);
+            _arenaArtTexture.Apply(false, true);
+            _arenaArtSprite = Sprite.Create(_arenaArtTexture, new Rect(0, 0, width, height),
+                new Vector2(0.5f, 0.5f), density / CellSize, 0, SpriteMeshType.FullRect);
+
+            var go = new GameObject("ArenaArt_VisualOnly");
+            go.transform.SetParent(transform, false);
+            go.transform.position = Origin + new Vector2(GridWidth, GridHeight) * (CellSize * 0.5f);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = _arenaArtSprite;
+            sr.sortingLayerID = groundRenderer.sortingLayerID;
+            sr.sortingOrder = groundRenderer.sortingOrder + 1;
+            var shader = Shader.Find("Sprites/Default");
+            if (shader != null)
+            {
+                _arenaArtMaterial = new Material(shader);
+                sr.sharedMaterial = _arenaArtMaterial;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_arenaArtSprite != null) Destroy(_arenaArtSprite);
+            if (_arenaArtTexture != null) Destroy(_arenaArtTexture);
+            if (_arenaArtMaterial != null) Destroy(_arenaArtMaterial);
         }
 
         public void SyncCameraBounds()
