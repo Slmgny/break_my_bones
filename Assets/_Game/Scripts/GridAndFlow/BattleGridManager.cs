@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Tilemaps;
@@ -51,6 +52,19 @@ namespace BreakMyBones
         [Tooltip("Flat Arena Mode: if SpawnZoneTilemap is empty, automatically treats the outer 3-tile border of GroundTilemap as the summon ring.")]
         public bool flatArenaMode = false;
 
+        [Header("Circular Summon Zone")]
+        [Tooltip("When true (with Flat Arena Mode), uses a smooth circular forbidden inner zone centered on the castle.")]
+        public bool useCircularSummonZone = true;
+
+        [Tooltip("Radius of the inner forbidden circle around the castle. Values <= 0.5 auto-size to 36% of the map.")]
+        public float circularSummonRadius = 25f;
+
+        [Tooltip("Extra tile padding painted outside the authored map horizontally so max zoom-out never shows empty void.")]
+        public int outerTilePaddingX = 28;
+
+        [Tooltip("Extra tile padding painted outside the authored map vertically so max zoom-out never shows empty void.")]
+        public int outerTilePaddingY = 8;
+
         [Header("Tile References")]
         public Tilemap groundTilemap;
         public Tilemap wallTilemap;
@@ -78,11 +92,15 @@ namespace BreakMyBones
         private readonly List<Vector2Int> _castleGoalCells = new List<Vector2Int>();
         private readonly List<DestructibleBarricade> _barricades = new List<DestructibleBarricade>();
         private readonly List<GuardSpawnPoint> _initialGuardSpawns = new List<GuardSpawnPoint>();
+        private LineRenderer _summonBoundaryRing;
+        private Coroutine _boundaryFlashCoroutine;
 
         public FlowField Flow { get; private set; }
         public SpatialHashGrid SpatialGrid { get; private set; }
         public Vector2 Origin => new Vector2(_gridOriginCell.x * CellSize, _gridOriginCell.y * CellSize);
-        public Rect WorldBounds => new Rect(Origin.x - 1f, Origin.y - 1f, GridWidth * CellSize + 2f, GridHeight * CellSize + 2f);
+        public Rect WorldBounds => new Rect(Origin.x, Origin.y, GridWidth * CellSize, GridHeight * CellSize);
+        public Vector2 SummonCircleCenter { get; private set; }
+        public float SummonCircleRadius { get; private set; }
         public IReadOnlyList<GuardSpawnPoint> InitialGuardSpawns => _initialGuardSpawns;
         public IReadOnlyList<DestructibleBarricade> Barricades => _barricades;
 
@@ -185,6 +203,14 @@ namespace BreakMyBones
                 return;
             }
 
+            if (useCircularSummonZone && flatArenaMode)
+            {
+                minX -= Mathf.Max(0, outerTilePaddingX);
+                maxX += Mathf.Max(0, outerTilePaddingX);
+                minY -= Mathf.Max(0, outerTilePaddingY);
+                maxY += Mathf.Max(0, outerTilePaddingY);
+            }
+
             GridWidth = Mathf.Clamp(maxX - minX, 16, 256);
             GridHeight = Mathf.Clamp(maxY - minY, 16, 256);
             _gridOriginCell = new Vector2Int(minX, minY);
@@ -213,39 +239,129 @@ namespace BreakMyBones
             _initialGuardSpawns.Clear();
 
             bool explicitSpawnPainted = HasAnyPaintedTiles(overlayTilemap);
+            Vector2 castleWorldPos = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
 
-            for (int y = 0; y < GridHeight; y++)
+            if (useCircularSummonZone && flatArenaMode)
             {
-                for (int x = 0; x < GridWidth; x++)
-                {
-                    var cellPos = new Vector3Int(_gridOriginCell.x + x, _gridOriginCell.y + y, 0);
-                    bool hasWall = (wallTilemap != null && wallTilemap.HasTile(cellPos))
-                                || IsWaterTileAt(decorTilemap, cellPos)
-                                || IsWaterTileAt(groundTilemap, cellPos);
-                    bool hasSpawn = explicitSpawnPainted
-                        ? (overlayTilemap != null && overlayTilemap.HasTile(cellPos))
-                        : (flatArenaMode && (x < SpawnPerimeterThickness || x >= GridWidth - SpawnPerimeterThickness ||
-                                             y < SpawnPerimeterThickness || y >= GridHeight - SpawnPerimeterThickness));
-                    bool hasGround = groundTilemap != null && groundTilemap.HasTile(cellPos);
+                var innerPalette = new List<TileBase>();
+                var innerFallbackPalette = new List<TileBase>();
+                var outerPalette = new List<TileBase>();
 
-                    if (hasWall)
-                        _terrain[x, y] = CellTerrain.ImpassableWall;
-                    else if (hasSpawn && (explicitSpawnPainted || hasGround))
-                        _terrain[x, y] = CellTerrain.OuterSpawnZone;
-                    else if (hasGround)
-                        _terrain[x, y] = CellTerrain.CourtyardWalkable;
-                    else
-                        _terrain[x, y] = CellTerrain.ImpassableWall;
+                for (int y = 0; y < GridHeight; y++)
+                {
+                    for (int x = 0; x < GridWidth; x++)
+                    {
+                        var cellPos = new Vector3Int(_gridOriginCell.x + x, _gridOriginCell.y + y, 0);
+                        bool hasOverlay = overlayTilemap != null && overlayTilemap.HasTile(cellPos);
+
+                        if (groundTilemap != null && groundTilemap.HasTile(cellPos) && !IsWaterTileAt(groundTilemap, cellPos))
+                        {
+                            TileBase gt = groundTilemap.GetTile(cellPos);
+                            if (gt != null)
+                            {
+                                if (!innerFallbackPalette.Contains(gt))
+                                    innerFallbackPalette.Add(gt);
+                                if (!hasOverlay && !innerPalette.Contains(gt))
+                                    innerPalette.Add(gt);
+                            }
+                        }
+
+                        if (hasOverlay && !IsWaterTileAt(overlayTilemap, cellPos))
+                        {
+                            TileBase ot = overlayTilemap.GetTile(cellPos);
+                            if (ot != null && !outerPalette.Contains(ot))
+                                outerPalette.Add(ot);
+                        }
+                    }
+                }
+
+                if (innerPalette.Count == 0)
+                    innerPalette.AddRange(innerFallbackPalette);
+                if (outerPalette.Count == 0)
+                    outerPalette.AddRange(innerPalette);
+
+                SummonCircleCenter = CastleController.Instance != null
+                    ? castleWorldPos
+                    : new Vector2(Origin.x + GridWidth * CellSize * 0.5f, Origin.y + GridHeight * CellSize * 0.5f);
+                SummonCircleRadius = circularSummonRadius > 0.5f
+                    ? circularSummonRadius
+                    : Mathf.Min(GridWidth, GridHeight) * CellSize * 0.36f;
+
+                for (int y = 0; y < GridHeight; y++)
+                {
+                    for (int x = 0; x < GridWidth; x++)
+                    {
+                        var cellPos = new Vector3Int(_gridOriginCell.x + x, _gridOriginCell.y + y, 0);
+                        bool hasWall = (wallTilemap != null && wallTilemap.HasTile(cellPos))
+                                    || IsWaterTileAt(decorTilemap, cellPos)
+                                    || IsWaterTileAt(groundTilemap, cellPos);
+                        Vector2 cellCenter = new Vector2(
+                            Origin.x + (x + 0.5f) * CellSize,
+                            Origin.y + (y + 0.5f) * CellSize);
+                        float dist = Vector2.Distance(cellCenter, SummonCircleCenter);
+                        int hash = ((_gridOriginCell.x + x) * 73856093 ^ (_gridOriginCell.y + y) * 19349663) & 0x7fffffff;
+
+                        if (hasWall)
+                        {
+                            _terrain[x, y] = CellTerrain.ImpassableWall;
+                        }
+                        else if (dist < SummonCircleRadius)
+                        {
+                            _terrain[x, y] = CellTerrain.CourtyardWalkable;
+                            if (overlayTilemap != null && overlayTilemap.HasTile(cellPos))
+                                overlayTilemap.SetTile(cellPos, null);
+                            if (groundTilemap != null && !groundTilemap.HasTile(cellPos) && innerPalette.Count > 0)
+                                groundTilemap.SetTile(cellPos, innerPalette[hash % innerPalette.Count]);
+                        }
+                        else
+                        {
+                            _terrain[x, y] = CellTerrain.OuterSpawnZone;
+                            if (groundTilemap != null && !groundTilemap.HasTile(cellPos) && innerPalette.Count > 0)
+                                groundTilemap.SetTile(cellPos, innerPalette[hash % innerPalette.Count]);
+                            if (overlayTilemap != null && !overlayTilemap.HasTile(cellPos) && outerPalette.Count > 0)
+                                overlayTilemap.SetTile(cellPos, outerPalette[hash % outerPalette.Count]);
+                        }
+                    }
+                }
+
+                var oldSquareBorder = transform.Find("SpawnZoneInnerBorder");
+                if (oldSquareBorder != null) Destroy(oldSquareBorder.gameObject);
+                BuildCircularSummonBoundaryLine();
+            }
+            else
+            {
+                for (int y = 0; y < GridHeight; y++)
+                {
+                    for (int x = 0; x < GridWidth; x++)
+                    {
+                        var cellPos = new Vector3Int(_gridOriginCell.x + x, _gridOriginCell.y + y, 0);
+                        bool hasWall = (wallTilemap != null && wallTilemap.HasTile(cellPos))
+                                    || IsWaterTileAt(decorTilemap, cellPos)
+                                    || IsWaterTileAt(groundTilemap, cellPos);
+                        bool hasSpawn = explicitSpawnPainted
+                            ? (overlayTilemap != null && overlayTilemap.HasTile(cellPos))
+                            : (flatArenaMode && (x < SpawnPerimeterThickness || x >= GridWidth - SpawnPerimeterThickness ||
+                                                 y < SpawnPerimeterThickness || y >= GridHeight - SpawnPerimeterThickness));
+                        bool hasGround = groundTilemap != null && groundTilemap.HasTile(cellPos);
+
+                        if (hasWall)
+                            _terrain[x, y] = CellTerrain.ImpassableWall;
+                        else if (hasSpawn && (explicitSpawnPainted || hasGround))
+                            _terrain[x, y] = CellTerrain.OuterSpawnZone;
+                        else if (hasGround)
+                            _terrain[x, y] = CellTerrain.CourtyardWalkable;
+                        else
+                            _terrain[x, y] = CellTerrain.ImpassableWall;
+                    }
+                }
+
+                if (flatArenaMode && !explicitSpawnPainted)
+                {
+                    BuildSpawnPerimeterBorderLine();
                 }
             }
 
-            if (flatArenaMode && !explicitSpawnPainted)
-            {
-                BuildSpawnPerimeterBorderLine();
-            }
-
             // Mark Castle core around MainCastle position and surrounding goal ring
-            Vector2 castleWorldPos = CastleController.Instance != null ? CastleController.Instance.Position : Vector2.zero;
             Vector2Int castleCenter = Flow.WorldToCell(castleWorldPos);
 
             for (int dy = -1; dy <= 1; dy++)
@@ -395,7 +511,17 @@ namespace BreakMyBones
             int cx = Mathf.FloorToInt((worldPos.x - Origin.x) / CellSize);
             int cy = Mathf.FloorToInt((worldPos.y - Origin.y) / CellSize);
             if (!Flow.InBounds(cx, cy)) return false;
-            return _terrain[cx, cy] == CellTerrain.OuterSpawnZone;
+
+            CellTerrain terr = _terrain[cx, cy];
+            if (terr == CellTerrain.ImpassableWall || terr == CellTerrain.CastleCore)
+                return false;
+
+            if (useCircularSummonZone && flatArenaMode)
+            {
+                return Vector2.Distance(worldPos, SummonCircleCenter) >= SummonCircleRadius;
+            }
+
+            return terr == CellTerrain.OuterSpawnZone;
         }
 
         public bool IsWalkableWorldPos(Vector2 worldPos)
@@ -705,6 +831,8 @@ namespace BreakMyBones
 
         private void BuildSpawnPerimeterBorderLine()
         {
+            if (useCircularSummonZone && flatArenaMode) return;
+
             var existing = transform.Find("SpawnZoneInnerBorder");
             if (existing != null) Destroy(existing.gameObject);
 
@@ -734,6 +862,99 @@ namespace BreakMyBones
                 new Vector3(xMax, yMax, 0f),
                 new Vector3(xMin, yMax, 0f)
             });
+        }
+
+        private void BuildCircularSummonBoundaryLine()
+        {
+            var existing = transform.Find("SpawnZoneCircularBorder");
+            if (existing != null) Destroy(existing.gameObject);
+
+            var borderGo = new GameObject("SpawnZoneCircularBorder");
+            borderGo.transform.SetParent(transform, false);
+            var lr = borderGo.AddComponent<LineRenderer>();
+            lr.useWorldSpace = true;
+            lr.loop = true;
+            lr.startWidth = 0.14f;
+            lr.endWidth = 0.14f;
+            lr.material = new Material(Shader.Find("Sprites/Default"));
+            Color startCol = GamePalette.WithAlpha(GamePalette.SpawnZoneLine, 0f);
+            lr.startColor = startCol;
+            lr.endColor = startCol;
+            lr.sortingLayerName = "Zones";
+            lr.sortingOrder = 6;
+
+            const int segments = 96;
+            lr.positionCount = segments;
+            for (int i = 0; i < segments; i++)
+            {
+                float a = (i / (float)segments) * Mathf.PI * 2f;
+                lr.SetPosition(i, new Vector3(
+                    SummonCircleCenter.x + Mathf.Cos(a) * SummonCircleRadius,
+                    SummonCircleCenter.y + Mathf.Sin(a) * SummonCircleRadius,
+                    0f));
+            }
+
+            lr.enabled = false;
+            _summonBoundaryRing = lr;
+        }
+
+        public void FlashSummonBoundaryRing()
+        {
+            if (!useCircularSummonZone || !flatArenaMode) return;
+            if (_summonBoundaryRing == null)
+                BuildCircularSummonBoundaryLine();
+            if (_summonBoundaryRing == null) return;
+
+            if (_boundaryFlashCoroutine != null)
+                StopCoroutine(_boundaryFlashCoroutine);
+            _boundaryFlashCoroutine = StartCoroutine(FlashBoundaryRingRoutine());
+        }
+
+        private IEnumerator FlashBoundaryRingRoutine()
+        {
+            const float fadeInDuration = 0.12f;
+            const float holdDuration = 0.55f;
+            const float fadeOutDuration = 0.65f;
+            const float peakAlpha = 0.85f;
+
+            Color baseColor = GamePalette.SpawnZoneLine;
+            _summonBoundaryRing.enabled = true;
+
+            float t = 0f;
+            while (t < fadeInDuration)
+            {
+                t += Time.unscaledDeltaTime;
+                float a = Mathf.Lerp(0f, peakAlpha, Mathf.Clamp01(t / fadeInDuration));
+                Color c = GamePalette.WithAlpha(baseColor, a);
+                _summonBoundaryRing.startColor = c;
+                _summonBoundaryRing.endColor = c;
+                yield return null;
+            }
+
+            Color peak = GamePalette.WithAlpha(baseColor, peakAlpha);
+            _summonBoundaryRing.startColor = peak;
+            _summonBoundaryRing.endColor = peak;
+
+            float hold = 0f;
+            while (hold < holdDuration)
+            {
+                hold += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            t = 0f;
+            while (t < fadeOutDuration)
+            {
+                t += Time.unscaledDeltaTime;
+                float a = Mathf.Lerp(peakAlpha, 0f, Mathf.Clamp01(t / fadeOutDuration));
+                Color c = GamePalette.WithAlpha(baseColor, a);
+                _summonBoundaryRing.startColor = c;
+                _summonBoundaryRing.endColor = c;
+                yield return null;
+            }
+
+            _summonBoundaryRing.enabled = false;
+            _boundaryFlashCoroutine = null;
         }
 
         private void ScatterDecorativeProps(System.Random rng)

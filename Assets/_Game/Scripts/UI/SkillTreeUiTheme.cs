@@ -18,5 +18,9 @@ namespace BreakMyBones
         public Font m5x7Font;
         public Texture2D settingsCogIcon;
         public Texture2D exitDoorwayIcon;
+
+        [Header("Music Tracks")]
+        public AudioClip menuMusic;
+        public AudioClip battleMusic;
     }
 }

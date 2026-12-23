@@ -31,8 +31,13 @@ namespace BreakMyBones
         private GameObject _pauseScreen;
         private GameObject _victoryScreen;
         private GameObject _resetConfirmModal;
+        private GameObject _resetTreeConfirmModal;
         private GameObject _titleSettingsModal;
         private GameObject _upgradeDraftModal;
+        private UnityEngine.UI.Slider _titleMusicSlider;
+        private UnityEngine.UI.Slider _titleSfxSlider;
+        private UnityEngine.UI.Slider _pauseMusicSlider;
+        private UnityEngine.UI.Slider _pauseSfxSlider;
 
         // Round Summary Screen Elements
         private TextMeshProUGUI _rsTitleText;
@@ -64,9 +69,6 @@ namespace BreakMyBones
         // HUD Elements
         private UnityEngine.UI.Image _castleHpFill;
         private TextMeshProUGUI _castleHpText;
-        private GameObject _castleReservesPill;
-        private TextMeshProUGUI _castleReservesText;
-        private int _lastDisplayedReserves = -1;
         private float _displayedCastleFill = 1f;
 
         private UnityEngine.UI.Image _energyFill;
@@ -107,6 +109,8 @@ namespace BreakMyBones
         private UnityEngine.UI.Button _purchaseNodeButton;
         private UnityEngine.UI.Image _purchaseBtnBg;
         private TextMeshProUGUI _purchaseBtnLabel;
+        private UnityEngine.UI.Button _resetTreeButton;
+        private TextMeshProUGUI _resetTreeBtnLabel;
 
         // Victory Screen Elements
         private TextMeshProUGUI _victoryStatsText;
@@ -208,16 +212,6 @@ namespace BreakMyBones
                     if (_energyFill != null) _energyFill.fillAmount = _displayedEnergyFill;
                     if (_hordeCountText != null)
                         _hordeCountText.text = $"Skeletons: <b>{run.ActiveSkeletonCount}</b>   •   Guards: <b>{run.ActiveGuardCount}</b>";
-
-                    int reserves = run.CastleReservesRemaining;
-                    if (_lastDisplayedReserves != reserves)
-                    {
-                        _lastDisplayedReserves = reserves;
-                        if (_castleReservesPill != null)
-                            _castleReservesPill.SetActive(reserves > 0);
-                        if (reserves > 0 && _castleReservesText != null)
-                            _castleReservesText.text = $"CASTLE RESERVES: {reserves:N0}";
-                    }
                 }
                 UpdateSummonCardCooldowns();
             }
@@ -258,10 +252,15 @@ namespace BreakMyBones
             _skillTreeScreen.SetActive(state == GameRunState.SkillTree);
             _victoryScreen.SetActive(state == GameRunState.Victory);
             if (_resetConfirmModal != null) _resetConfirmModal.SetActive(false);
+            if (_resetTreeConfirmModal != null) _resetTreeConfirmModal.SetActive(false);
             if (_titleSettingsModal != null) _titleSettingsModal.SetActive(false);
             if (state != GameRunState.Playing && _hudUpgradesDrawer != null) _hudUpgradesDrawer.SetActive(false);
             if (state != GameRunState.Playing && state != GameRunState.Paused && _upgradeDraftModal != null) _upgradeDraftModal.SetActive(false);
-            if (state == GameRunState.Paused) RefreshRunUpgradesViews();
+            if (state == GameRunState.Paused)
+            {
+                SyncVolumeSliders();
+                RefreshRunUpgradesViews();
+            }
 
             if (state == GameRunState.Playing)
             {
@@ -296,6 +295,7 @@ namespace BreakMyBones
 
         private void OnPickupBanked(CurrencyKind kind, int amount)
         {
+            if (kind == CurrencyKind.Energy) return;
             RefreshAllCurrencyAndTreeViews();
             RectTransform badge = kind == CurrencyKind.Bone ? _hudBoneBadge : _hudSoulBadge;
             if (badge != null && badge.gameObject.activeInHierarchy)
@@ -318,7 +318,7 @@ namespace BreakMyBones
         private System.Collections.IEnumerator MilestoneBannerRoutine(string message, Color accentColor)
         {
             _milestoneBannerText.text = message;
-            _milestoneBannerText.color = accentColor;
+            _milestoneBannerText.color = Color.white;
             var rt = _milestoneBannerGroup.GetComponent<RectTransform>();
             const float startY = -155f;
             rt.anchoredPosition = new Vector2(0f, startY);
@@ -377,7 +377,6 @@ namespace BreakMyBones
             {
                 _castleHpText.text = $"{CastleController.Instance.DisplayTitle}   {Mathf.CeilToInt(CastleController.Instance.CurrentHealth):N0} / {Mathf.CeilToInt(CastleController.Instance.maxHealth):N0}";
             }
-            _lastDisplayedReserves = -1;
             RefreshSummonCardBar();
         }
 
@@ -389,7 +388,7 @@ namespace BreakMyBones
             if (_hudBoneText != null) _hudBoneText.text = $"{upg.Bones}";
             if (_hudSoulText != null) _hudSoulText.text = $"{upg.SoulOrbs}";
             if (_treeBoneBalanceText != null) _treeBoneBalanceText.text = $"Bones: <b>{upg.Bones}</b>";
-            if (_treeSoulBalanceText != null) _treeSoulBalanceText.text = $"Soul Orbs: <b>{upg.SoulOrbs}</b>";
+            if (_treeSoulBalanceText != null) _treeSoulBalanceText.text = $"Stars: <b>{upg.SoulOrbs}</b>";
             if (_roundBadgeText != null)
             {
                 bool showBest = GameRunManager.Instance != null && GameRunManager.Instance.useTieredArenaMode && upg.BestTierReached > 0;
@@ -399,6 +398,13 @@ namespace BreakMyBones
             RefreshSkillTreeVisuals();
             RefreshSelectedNodeDetails();
             RefreshSummonCardBar();
+            if (_resetTreeButton != null)
+            {
+                bool hasNodes = upg.HasAnyPurchasedNodes();
+                _resetTreeButton.interactable = hasNodes;
+                if (_resetTreeBtnLabel != null)
+                    _resetTreeBtnLabel.color = hasNodes ? GamePalette.BoneIvory : GamePalette.TextMuted;
+            }
         }
 
         // =====================================================================
@@ -445,6 +451,7 @@ namespace BreakMyBones
             BuildPauseScreen(rootRect);
             BuildVictoryScreen(rootRect);
             BuildResetConfirmModal(rootRect);
+            BuildResetTreeConfirmModal(rootRect);
             BuildTitleSettingsModal(rootRect);
             BuildUpgradeDraftModal(rootRect);
 
@@ -507,6 +514,7 @@ namespace BreakMyBones
                 ProceduralSfx.Instance?.PlayUiClick();
                 if (_titleSettingsModal != null)
                 {
+                    SyncVolumeSliders();
                     _titleSettingsModal.transform.SetAsLastSibling();
                     _titleSettingsModal.SetActive(true);
                 }
@@ -546,8 +554,18 @@ namespace BreakMyBones
             var title = CreateText("SettingsTitle", card, "SETTINGS", 42f, new Color(0.92f, 0.90f, 0.85f, 1f), FontStyles.Normal, new Vector2(0.5f, 0.82f), new Vector2(420f, 52f));
             title.fontSize = 48f;
 
-            CreateVolumeSlider(card, "Ambience", new Vector2(0f, 44f), 0.45f, v => ProceduralSfx.Instance?.SetMusicGain(v));
-            CreateVolumeSlider(card, "SFX Volume", new Vector2(0f, -26f), 0.75f, v => ProceduralSfx.Instance?.SetSfxGain(v));
+            float curMusic = ProceduralSfx.Instance != null ? ProceduralSfx.Instance.musicGain : PlayerPrefs.GetFloat("bmb_music_vol", 0.45f);
+            float curSfx = ProceduralSfx.Instance != null ? ProceduralSfx.Instance.sfxGain : PlayerPrefs.GetFloat("bmb_sfx_vol", 0.50f);
+            _titleMusicSlider = CreateVolumeSlider(card, "Music Volume", new Vector2(0f, 44f), curMusic, v =>
+            {
+                ProceduralSfx.Instance?.SetMusicGain(v);
+                SyncVolumeSliders();
+            });
+            _titleSfxSlider = CreateVolumeSlider(card, "SFX Volume", new Vector2(0f, -26f), curSfx, v =>
+            {
+                ProceduralSfx.Instance?.SetSfxGain(v);
+                SyncVolumeSliders();
+            });
 
             CreateClassicMenuButton("TitleSettingsBackBtn", card, "BACK", new Vector2(0f, -124f), () =>
             {
@@ -634,12 +652,6 @@ namespace BreakMyBones
 
             _castleHpText = CreateText("CastleHpLabel", castlePanel, "MAIN CASTLE   1,200 / 1,200", 18.5f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.73f), new Vector2(632f, 28f));
             _castleHpText.textWrappingMode = TextWrappingModes.NoWrap;
-
-            var reservesPill = CreateAnchoredCard("CastleReservesPill", rt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -106f), new Vector2(300f, 26f), GamePalette.WithAlpha(GamePalette.AbyssBg, 0.92f), GamePalette.AmberGold);
-            _castleReservesPill = reservesPill.gameObject;
-            _castleReservesText = CreateText("CastleReservesLabel", reservesPill, "CASTLE RESERVES: 0", 13.5f, GamePalette.AmberGold, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(284f, 22f));
-            _castleReservesText.textWrappingMode = TextWrappingModes.NoWrap;
-            _castleReservesPill.SetActive(false);
 
             // 2. TOP-LEFT: Necromancer Energy Pool & Horde Counter (32x32-Tilesheet_3)
             var energyPanel = CreateAnchoredCard("EnergyHudPanel", rt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -24f), new Vector2(436f, 112f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
@@ -735,7 +747,7 @@ namespace BreakMyBones
             var rightPanel = CreateAnchoredCard("RightHudPanel", rt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -24f), new Vector2(416f, 66f), GamePalette.WithAlpha(GamePalette.PanelDark, 0.93f), GamePalette.PanelBorder);
             ApplyDarkAgesFrame(rightPanel.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.45f);
 
-            // Subtle vertical divider between Bones and Souls
+            // Subtle vertical divider between Bones and Stars
             var curDividerGo = new GameObject("CurrencyDivider", typeof(RectTransform), typeof(Image));
             var curDivRt = curDividerGo.GetComponent<RectTransform>();
             curDivRt.SetParent(rightPanel, false);
@@ -749,7 +761,7 @@ namespace BreakMyBones
             curDivImg.raycastTarget = false;
 
             _hudBoneBadge = CreateCurrencyBadge(rightPanel, "BoneBadge", new Vector2(-100f, 0f), RuntimeSpriteFactory.UiBoneIcon, Color.white, "BONES", out _hudBoneText);
-            _hudSoulBadge = CreateCurrencyBadge(rightPanel, "SoulBadge", new Vector2(100f, 0f), RuntimeSpriteFactory.SoulOrbSprite, new Color(0.85f, 0.59f, 1f, 1f), "SOULS", out _hudSoulText);
+            _hudSoulBadge = CreateCurrencyBadge(rightPanel, "SoulBadge", new Vector2(100f, 0f), RuntimeSpriteFactory.StarSprite, Color.white, "STARS", out _hudSoulText);
 
             // 3b. BOTTOM-RIGHT: End Round Doorway Button (left) + Settings Cogwheel Button (right)
             var endRoundGo = new GameObject("HudEndRoundBtn", typeof(RectTransform), typeof(Image), typeof(Button));
@@ -830,7 +842,7 @@ namespace BreakMyBones
             bannerRt.sizeDelta = new Vector2(1100f, 54f);
             _milestoneBannerGroup = bannerGo.GetComponent<CanvasGroup>();
             _milestoneBannerGroup.blocksRaycasts = false;
-            _milestoneBannerText = CreateText("MilestoneLabel", bannerRt, "", 23f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(1080f, 48f));
+            _milestoneBannerText = CreateText("MilestoneLabel", bannerRt, "", 23f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(1080f, 48f));
             _milestoneBannerText.textWrappingMode = TextWrappingModes.NoWrap;
             _milestoneBannerText.outlineWidth = 0.22f;
             _milestoneBannerText.outlineColor = new Color32(10, 10, 14, 235);
@@ -1208,10 +1220,10 @@ namespace BreakMyBones
             sIconRt.anchorMin = sIconRt.anchorMax = new Vector2(0.24f, 0.20f);
             sIconRt.sizeDelta = new Vector2(20f, 20f);
             var sIconImg = sIconGo.GetComponent<Image>();
-            sIconImg.sprite = RuntimeSpriteFactory.SoulOrbSprite;
+            sIconImg.sprite = RuntimeSpriteFactory.StarSprite;
             sIconImg.preserveAspect = true;
             sIconImg.raycastTarget = false;
-            _rsSoulsValue = CreateText("SoulsVal", earnedCard, "+0", 20f, new Color(0.85f, 0.59f, 1f, 1f), FontStyles.Bold, new Vector2(0.62f, 0.20f), new Vector2(96f, 26f));
+            _rsSoulsValue = CreateText("SoulsVal", earnedCard, "+0", 20f, Color.white, FontStyles.Bold, new Vector2(0.62f, 0.20f), new Vector2(96f, 26f));
             _rsSoulsValue.alignment = TextAlignmentOptions.Left;
 
             // Army Breakdown Box
@@ -1429,7 +1441,7 @@ namespace BreakMyBones
             hdrTitle.alignment = TextAlignmentOptions.Left;
 
             _treeBoneBalanceText = CreateText("TreeBoneBalance", header, "Bones: 0", 22f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.71f, 0.5f), new Vector2(220f, 38f));
-            _treeSoulBalanceText = CreateText("TreeSoulBalance", header, "Soul Orbs: 0", 22f, GamePalette.SoulViolet, FontStyles.Bold, new Vector2(0.88f, 0.5f), new Vector2(240f, 38f));
+            _treeSoulBalanceText = CreateText("TreeSoulBalance", header, "Stars: 0", 22f, Color.white, FontStyles.Bold, new Vector2(0.88f, 0.5f), new Vector2(240f, 38f));
 
             // Left Pane: Interactive Radial Pan/Zoom Viewport (1110 x 796)
             var graphPane = CreateAnchoredCard("GraphCanvasPane", window, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(36f, 30f), new Vector2(1110f, 796f), new Color(0.05f, 0.06f, 0.08f, 1f), GamePalette.PanelBorder);
@@ -1471,6 +1483,41 @@ namespace BreakMyBones
                 ProceduralSfx.Instance?.PlayUiClick();
                 _skillTreeCanvas?.ResetView();
             });
+
+            var resetBtnGo = new GameObject("ResetTreeBtn", typeof(RectTransform), typeof(Image), typeof(Button), typeof(ClassicMenuButton));
+            var resetBtnRt = resetBtnGo.GetComponent<RectTransform>();
+            resetBtnRt.SetParent(graphPane, false);
+            resetBtnRt.anchorMin = resetBtnRt.anchorMax = new Vector2(0.5f, 0.5f);
+            resetBtnRt.pivot = new Vector2(0.5f, 0.5f);
+            resetBtnRt.anchoredPosition = new Vector2(358f, -366f);
+            resetBtnRt.sizeDelta = new Vector2(140f, 36f);
+            var resetBtnImg = resetBtnGo.GetComponent<Image>();
+            resetBtnImg.sprite = RuntimeSpriteFactory.DarkAgesNodeFrame;
+            resetBtnImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            resetBtnImg.pixelsPerUnitMultiplier = 0.50f;
+            resetBtnImg.color = Color.white;
+            _resetTreeBtnLabel = CreateText("Label", resetBtnRt, "RESET TREE", 15f, GamePalette.BoneIvory, FontStyles.Bold, new Vector2(0.5f, 0.5f), new Vector2(132f, 30f));
+            _resetTreeButton = resetBtnGo.GetComponent<Button>();
+            _resetTreeButton.targetGraphic = resetBtnImg;
+            _resetTreeButton.transition = Selectable.Transition.None;
+            _resetTreeButton.onClick.AddListener(() =>
+            {
+                var upg = UpgradeTreeManager.Instance;
+                if (upg == null || !upg.HasAnyPurchasedNodes()) return;
+                ProceduralSfx.Instance?.PlayUiClick();
+                if (_resetTreeConfirmModal != null)
+                {
+                    _resetTreeConfirmModal.transform.SetAsLastSibling();
+                    if (_fadeOverlay != null) _fadeOverlay.transform.SetAsLastSibling();
+                    _resetTreeConfirmModal.SetActive(true);
+                }
+            });
+            var resetHover = resetBtnGo.GetComponent<ClassicMenuButton>();
+            resetHover.label = _resetTreeBtnLabel;
+            resetHover.baseText = "RESET TREE";
+            resetHover.normalColor = GamePalette.BoneIvory;
+            resetHover.hoverColor = Color.white;
+            resetHover.hoverScale = 1.04f;
 
             // Right Pane: Round Harvest Summary + Selected Skill Node Inspector (486 x 796)
             var sidePane = CreateAnchoredCard("InspectorSidePane", window, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-36f, 30f), new Vector2(486f, 796f), GamePalette.PanelMid, GamePalette.PanelBorder);
@@ -1622,15 +1669,15 @@ namespace BreakMyBones
 
                     _summaryStatsText.text =
                         tierLine +
-                        $"• Bones Gathered: <color=#F2E8D5><b>+{s.BonesEarned}</b></color> <size=85%>(Damage Bonus: +{s.DamageBonusBones})</size>\n" +
-                        $"• Soul Orbs Earned: <color=#C26EFF><b>+{s.SoulOrbsEarned}</b></color>\n" +
+                        $"• Bones Gathered: <color=#F2E8D5><b>+{s.BonesEarned}</b></color>\n" +
+                        $"• Stars Earned: <color=#FFFFFF><b>+{s.SoulOrbsEarned}</b></color>\n" +
                         $"• Guards Slain: <b>{s.GuardsSlain}</b>  •  Siege DMG: <b>{Mathf.RoundToInt(s.TotalDamageDealt)}</b>";
                 }
                 else
                 {
                     _summaryStatsText.text =
-                        "• Harvest <color=#F2E8D5><b>Bones</b></color> from slain courtyard guards.\n" +
-                        "• Breach the Castle's <color=#C26EFF><b>75%, 50%, 25%</b></color> HP thresholds for <color=#C26EFF><b>Soul Orbs</b></color>.\n" +
+                        "• Harvest <color=#F2E8D5><b>Bones</b></color> from slain courtyard guards (1 per kill).\n" +
+                        "• Clear Castle Tiers to earn <b>Stars</b> for special skeleton powers.\n" +
                         "• Unlock nodes to reveal new branches across the dark!";
                 }
             }
@@ -1654,6 +1701,11 @@ namespace BreakMyBones
             if (vis == SkillNodeVisibility.Mystery || vis == SkillNodeVisibility.Hidden)
             {
                 bool tierLocked = !upg.IsTierRequirementMet(node);
+                bool killLocked = !upg.IsKillRequirementMet(node);
+                int curKills = killLocked ? upg.GetEnemyKillCount(node.requiredKillUnitIds) : 0;
+                string killLabel = string.IsNullOrEmpty(node.requiredKillDisplayName) ? "Enemies" : node.requiredKillDisplayName;
+                bool parentBought = string.IsNullOrEmpty(node.parentId) || upg.GetLevel(node.parentId) >= 1;
+
                 if (_selectedNodePreviewUnit != null)
                 {
                     _selectedNodePreviewUnit.rectTransform.anchoredPosition = Vector2.zero;
@@ -1666,11 +1718,21 @@ namespace BreakMyBones
                 if (_selectedNodePreviewBadge != null)
                     _selectedNodePreviewBadge.gameObject.SetActive(false);
 
-                if (_selectedNodeTitleText != null) _selectedNodeTitleText.text = "???";
-                if (_selectedNodeLevelText != null) _selectedNodeLevelText.text = tierLocked ? "SEALED" : "UNDISCOVERED";
+                if (_selectedNodeTitleText != null) _selectedNodeTitleText.text = (killLocked && parentBought) ? node.title : "???";
+                if (_selectedNodeLevelText != null) _selectedNodeLevelText.text = (tierLocked || killLocked) ? "SEALED" : "UNDISCOVERED";
                 if (_selectedNodeDescText != null)
                 {
-                    if (tierLocked && !string.IsNullOrEmpty(node.parentId))
+                    if (killLocked && !parentBought && !string.IsNullOrEmpty(node.parentId))
+                    {
+                        var parentNode = upg.GetNode(node.parentId);
+                        string parentTitle = parentNode != null ? parentNode.title : "the previous node";
+                        _selectedNodeDescText.text = $"Unlock {parentTitle} and slay {node.requiredKillCount} {killLabel} ({curKills} / {node.requiredKillCount}) to break this seal.";
+                    }
+                    else if (killLocked)
+                    {
+                        _selectedNodeDescText.text = $"Slay {node.requiredKillCount} {killLabel} to break the seal and unlock this unit.\nProgress: {curKills} / {node.requiredKillCount}";
+                    }
+                    else if (tierLocked && !string.IsNullOrEmpty(node.parentId))
                     {
                         var parentNode = upg.GetNode(node.parentId);
                         string parentTitle = parentNode != null ? parentNode.title : "the previous node";
@@ -1690,9 +1752,12 @@ namespace BreakMyBones
                 if (_purchaseNodeButton != null)
                 {
                     _purchaseNodeButton.interactable = false;
-                    _purchaseBtnLabel.text = tierLocked
-                        ? $"REQUIRES: CLEAR TIER {node.requiredClearedTier}"
-                        : "LOCKED";
+                    if (killLocked)
+                        _purchaseBtnLabel.text = $"REQUIRES: {curKills} / {node.requiredKillCount} {killLabel.ToUpperInvariant()}";
+                    else if (tierLocked)
+                        _purchaseBtnLabel.text = $"REQUIRES: CLEAR TIER {node.requiredClearedTier}";
+                    else
+                        _purchaseBtnLabel.text = "LOCKED";
                     _purchaseBtnLabel.color = GamePalette.TextMuted;
                     _purchaseBtnBg.color = new Color(0.62f, 0.62f, 0.65f, 0.90f);
                 }
@@ -1704,7 +1769,7 @@ namespace BreakMyBones
             bool maxed = lv >= node.maxLevel;
             bool canBuy = upg.CanPurchase(node);
             int cost = upg.GetNextLevelCost(node);
-            string curName = node.costCurrency == CurrencyKind.SoulOrb ? "Soul Orbs" : "Bones";
+            string curName = node.costCurrency == CurrencyKind.SoulOrb ? (cost == 1 ? "Star" : "Stars") : "Bones";
 
             bool isTwin = node.badgeKind == "Twin";
             bool isUnlock = node.badgeKind == "Unlock";
@@ -1805,8 +1870,18 @@ namespace BreakMyBones
             pauseTitle.fontSize = 48f;
 
             // Audio Sliders
-            CreateVolumeSlider(card, "Ambience", new Vector2(0f, 145f), 0.45f, v => ProceduralSfx.Instance?.SetMusicGain(v));
-            CreateVolumeSlider(card, "SFX Volume", new Vector2(0f, 75f), 0.75f, v => ProceduralSfx.Instance?.SetSfxGain(v));
+            float curPauseMusic = ProceduralSfx.Instance != null ? ProceduralSfx.Instance.musicGain : PlayerPrefs.GetFloat("bmb_music_vol", 0.45f);
+            float curPauseSfx = ProceduralSfx.Instance != null ? ProceduralSfx.Instance.sfxGain : PlayerPrefs.GetFloat("bmb_sfx_vol", 0.50f);
+            _pauseMusicSlider = CreateVolumeSlider(card, "Music Volume", new Vector2(0f, 145f), curPauseMusic, v =>
+            {
+                ProceduralSfx.Instance?.SetMusicGain(v);
+                SyncVolumeSliders();
+            });
+            _pauseSfxSlider = CreateVolumeSlider(card, "SFX Volume", new Vector2(0f, 75f), curPauseSfx, v =>
+            {
+                ProceduralSfx.Instance?.SetSfxGain(v);
+                SyncVolumeSliders();
+            });
 
             CreateClassicMenuButton("ResumeBtn", card, "RESUME", new Vector2(0f, -16f), () =>
             {
@@ -2130,7 +2205,7 @@ namespace BreakMyBones
             var card = CreateCard("ResetConfirmCard", root, new Vector2(0.5f, 0.5f), new Vector2(620f, 300f), GamePalette.PanelDark, GamePalette.BloodCrimson);
             CreateText("ResetConfirmTitle", card, "RESET ALL PROGRESS?", 30f, GamePalette.BloodCrimson, FontStyles.Bold, new Vector2(0.5f, 0.80f), new Vector2(560f, 44f));
             CreateText("ResetConfirmDesc", card,
-                "This will permanently erase all Bones, Soul Orbs, Skill Tree upgrades, and Round progress.\nStart fresh from Round 1?",
+                "This will permanently erase all Bones, Stars, Skill Tree upgrades, and Round progress.\nStart fresh from Round 1?",
                 19f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.50f), new Vector2(550f, 84f));
 
             var cancelBtn = CreateStyledButton("CancelResetBtn", card, "CANCEL", new Vector2(-135f, -92f), new Vector2(230f, 52f), GamePalette.PanelMid, GamePalette.PanelBorder, GamePalette.TextPrimary, 19f);
@@ -2153,6 +2228,49 @@ namespace BreakMyBones
             _resetConfirmModal.SetActive(false);
         }
 
+        private void BuildResetTreeConfirmModal(RectTransform parent)
+        {
+            _resetTreeConfirmModal = CreatePanel("ResetTreeConfirmModal", parent, GamePalette.WithAlpha(GamePalette.AbyssBg, 0.80f), stretchFull: true);
+            var root = _resetTreeConfirmModal.GetComponent<RectTransform>();
+
+            var card = new GameObject("ResetTreeConfirmCard", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            card.SetParent(root, false);
+            card.anchorMin = card.anchorMax = new Vector2(0.5f, 0.5f);
+            card.pivot = new Vector2(0.5f, 0.5f);
+            card.anchoredPosition = Vector2.zero;
+            card.sizeDelta = new Vector2(620f, 300f);
+            var cardImg = card.GetComponent<Image>();
+            cardImg.sprite = RuntimeSpriteFactory.DarkAgesTitleBox;
+            cardImg.type = RuntimeSpriteFactory.HasDarkAgesTheme ? Image.Type.Sliced : Image.Type.Simple;
+            cardImg.pixelsPerUnitMultiplier = 0.45f;
+            cardImg.color = Color.white;
+
+            CreateText("ResetTreeConfirmTitle", card, "RESET SKILL TREE?", 32f, Color.white, FontStyles.Bold, new Vector2(0.5f, 0.78f), new Vector2(560f, 44f));
+            CreateText("ResetTreeConfirmDesc", card,
+                "Refund all spent Bones and Stars and reset every Skill Tree upgrade to Level 0?\n(Your Round, Best Tier, and Kill progress will be kept.)",
+                18f, GamePalette.TextSecondary, FontStyles.Normal, new Vector2(0.5f, 0.50f), new Vector2(540f, 84f));
+
+            var cancelBtn = CreateStyledButton("CancelResetTreeBtn", card, "CANCEL", new Vector2(-135f, -86f), new Vector2(220f, 50f), GamePalette.PanelMid, GamePalette.PanelBorder, GamePalette.BoneIvory, 19f);
+            ApplyDarkAgesFrame(cancelBtn.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.50f);
+            cancelBtn.onClick.AddListener(() =>
+            {
+                ProceduralSfx.Instance?.PlayUiClick();
+                _resetTreeConfirmModal.SetActive(false);
+            });
+
+            var confirmBtn = CreateStyledButton("ConfirmResetTreeBtn", card, "RESET TREE", new Vector2(135f, -86f), new Vector2(220f, 50f), GamePalette.PanelMid, GamePalette.PanelBorder, Color.white, 19f);
+            ApplyDarkAgesFrame(confirmBtn.gameObject, RuntimeSpriteFactory.DarkAgesNodeFrame, 0.50f);
+            confirmBtn.onClick.AddListener(() =>
+            {
+                _resetTreeConfirmModal.SetActive(false);
+                UpgradeTreeManager.Instance?.RefundAllTreeNodes();
+                _selectedNodeId = "necromancy_core";
+                RefreshAllCurrencyAndTreeViews();
+            });
+
+            _resetTreeConfirmModal.SetActive(false);
+        }
+
         private void OpenResetConfirmModal()
         {
             if (_resetConfirmModal != null)
@@ -2163,7 +2281,17 @@ namespace BreakMyBones
             }
         }
 
-        private void CreateVolumeSlider(RectTransform parent, string label, Vector2 anchoredPos, float initial, System.Action<float> onChanged)
+        private void SyncVolumeSliders()
+        {
+            float music = ProceduralSfx.Instance != null ? ProceduralSfx.Instance.musicGain : PlayerPrefs.GetFloat("bmb_music_vol", 0.45f);
+            float sfx = ProceduralSfx.Instance != null ? ProceduralSfx.Instance.sfxGain : PlayerPrefs.GetFloat("bmb_sfx_vol", 0.50f);
+            if (_titleMusicSlider != null) _titleMusicSlider.SetValueWithoutNotify(music);
+            if (_pauseMusicSlider != null) _pauseMusicSlider.SetValueWithoutNotify(music);
+            if (_titleSfxSlider != null) _titleSfxSlider.SetValueWithoutNotify(sfx);
+            if (_pauseSfxSlider != null) _pauseSfxSlider.SetValueWithoutNotify(sfx);
+        }
+
+        private UnityEngine.UI.Slider CreateVolumeSlider(RectTransform parent, string label, Vector2 anchoredPos, float initial, System.Action<float> onChanged)
         {
             var row = new GameObject($"Slider_{label}", typeof(RectTransform)).GetComponent<RectTransform>();
             row.SetParent(parent, false);
@@ -2204,6 +2332,7 @@ namespace BreakMyBones
             slider.handleRect = handle;
             slider.targetGraphic = hImg;
             slider.onValueChanged.AddListener(v => onChanged?.Invoke(v));
+            return slider;
         }
 
         private void BuildVictoryScreen(RectTransform parent)
@@ -2239,7 +2368,7 @@ namespace BreakMyBones
             {
                 _victoryStatsText.text =
                     $"The Main Castle was razed to the ground on <b>Round {s.RoundNumber}</b>!\n\n" +
-                    $"Bones Gathered: <color=#F2E8D5><b>+{s.BonesEarned}</b></color>   •   Soul Orbs: <color=#C26EFF><b>+{s.SoulOrbsEarned}</b></color>\n" +
+                    $"Bones Gathered: <color=#F2E8D5><b>+{s.BonesEarned}</b></color>   •   Stars: <color=#FFFFFF><b>+{s.SoulOrbsEarned}</b></color>\n" +
                     $"Guards Slain: <b>{s.GuardsSlain}</b>   •   Total Siege Damage: <b>{Mathf.RoundToInt(s.TotalDamageDealt)}</b>";
             }
         }

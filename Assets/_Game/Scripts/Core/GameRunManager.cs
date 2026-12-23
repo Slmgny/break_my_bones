@@ -118,6 +118,7 @@ namespace BreakMyBones
         public bool useTieredArenaMode = false;
         public bool sandboxMode = false;
         [Range(0f, 1f)] public float tierClearEnergyRefillRatio = 0.25f;
+        public int energyPerDefenderKill = 5;
         public float tierKnockbackRadius = 13.5f;
         public float tierKnockbackStepPerTier = 7.5f;
 
@@ -431,6 +432,7 @@ namespace BreakMyBones
         private int _roundGuardsSlain;
         private float _roundEndGraceTimer;
         private float _warHornTimer;
+        private bool _hasPlayerStartedRound;
 
         public const int SkeletonCardCount = 5;
         public int SelectedCardIndex { get; private set; } = 0;
@@ -658,7 +660,7 @@ namespace BreakMyBones
             PrepareBattlefield();
 
             var upgrades = UpgradeTreeManager.Instance;
-            MaxEnergy = upgrades != null ? upgrades.MaxEnergy : 80f;
+            MaxEnergy = upgrades != null ? upgrades.MaxEnergy : 150f;
             CurrentEnergy = MaxEnergy;
             _roundBonesCollected = 0;
             _roundSoulOrbsCollected = 0;
@@ -670,6 +672,7 @@ namespace BreakMyBones
             _roundUnitDamage.Clear();
             _roundEndGraceTimer = 0f;
             _warHornTimer = 0f;
+            _hasPlayerStartedRound = false;
             _reserveDeployAccumulator = 0f;
             _reserveGateCursor = 0;
             _castleDefenseAlertTimer = 0f;
@@ -728,6 +731,7 @@ namespace BreakMyBones
             _roundUnitDamage.Clear();
             _roundEndGraceTimer = 0f;
             _warHornTimer = 0f;
+            _hasPlayerStartedRound = false;
             _reserveDeployAccumulator = 0f;
             _reserveGateCursor = 0;
             _castleDefenseAlertTimer = 0f;
@@ -735,7 +739,7 @@ namespace BreakMyBones
             SummonCooldownRemaining = 0f;
             SummonCooldownDuration = 0f;
 
-            MaxEnergy = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.MaxEnergy : 80f;
+            MaxEnergy = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.MaxEnergy : 150f;
             CurrentEnergy = MaxEnergy;
             SelectedCardIndex = 0;
             SelectedCardChanged?.Invoke(0);
@@ -896,6 +900,7 @@ namespace BreakMyBones
 
             CurrentEnergy = Mathf.Max(0f, CurrentEnergy - cost);
             EnergyChanged?.Invoke();
+            _hasPlayerStartedRound = true;
 
             SpawnSingleSkeleton(worldPos, cardIndex, isBonusTwin: false);
 
@@ -1161,6 +1166,14 @@ namespace BreakMyBones
             }
         }
 
+        public void SpawnEnergyDrop(Vector2 worldPos, int amount)
+        {
+            if (amount <= 0 || sandboxMode) return;
+            var p = _pickupPool.Get();
+            p.Launch(CurrencyKind.Energy, amount, worldPos, OnPickupCollected);
+            _activePickups.Add(p);
+        }
+
         public void RecordDamageDealt(TeamId attackerTeam, float amount, string attackerUnitId = null)
         {
             if (attackerTeam != TeamId.Skeleton || amount <= 0f) return;
@@ -1242,7 +1255,7 @@ namespace BreakMyBones
             {
                 if (_castleReserveQueue.Count > 0)
                     TickCastleReserves(dt);
-                if (enableWarHornPulses)
+                if (enableWarHornPulses && _hasPlayerStartedRound)
                     TickWarHornReinforcements(dt);
             }
 
@@ -1408,8 +1421,8 @@ namespace BreakMyBones
             if (State != GameRunState.Playing) return;
 
             MilestoneBannerRequested?.Invoke(
-                $"CASTLE {percentLabel}% BREACHED! +{soulOrbs} SOUL ORBS • ROYAL GUARDS DEPLOYED!",
-                GamePalette.SoulViolet);
+                $"CASTLE {percentLabel}% BREACHED! • ROYAL GUARDS DEPLOYED!",
+                Color.white);
 
             // Spawn Royal Reinforcement wave from the 4 castle sides matched to current Endless Tier composition;
             // any overflow beyond maxTotalDefenders enters the Castle Reserve Queue so wave strength is never lost.
@@ -1649,9 +1662,11 @@ namespace BreakMyBones
             string nextTitle = castle != null ? castle.DisplayTitle : $"TIER {nextTierNum}";
             string bestTag = newBest ? " • NEW BEST!" : "";
             int refillPct = Mathf.RoundToInt(tierClearEnergyRefillRatio * 100f);
+            string starLabel = soulOrbsRewarded == 1 ? "STAR" : "STARS";
+            string starPart = soulOrbsRewarded > 0 ? $" +{soulOrbsRewarded} {starLabel} •" : "";
             MilestoneBannerRequested?.Invoke(
-                $"TIER {clearedTierNumber} RAZED! +{soulOrbsRewarded} SOULS • +{refillPct}% ENERGY • {nextTitle}{bestTag}",
-                (castle != null && castle.IsBossTier) ? GamePalette.SoulViolet : GamePalette.AmberGold);
+                $"TIER {clearedTierNumber} RAZED!{starPart} +{refillPct}% ENERGY • {nextTitle}{bestTag}",
+                Color.white);
 
             if (!sandboxMode)
             {
@@ -2030,16 +2045,13 @@ namespace BreakMyBones
             for (int i = _activePickups.Count - 1; i >= 0; i--)
             {
                 var p = _activePickups[i];
-                BankPickupImmediate(p);
+                if (p.Kind != CurrencyKind.Energy)
+                    BankPickupImmediate(p);
                 _pickupPool.Release(p);
             }
             _activePickups.Clear();
 
-            // Convert total skeleton combat damage into bonus Bones (Roguelite guaranteed forward progress!)
-            float bonusMult = UpgradeTreeManager.Instance != null ? UpgradeTreeManager.Instance.DamageToBoneBonusMult : 1f;
-            int damageBonusBones = Mathf.Max(2, Mathf.RoundToInt((_roundSkeletonDamageDealt / 32f) * bonusMult));
-            UpgradeTreeManager.Instance?.AddCurrencies(damageBonusBones, 0, saveImmediately: false);
-            _roundBonesCollected += damageBonusBones;
+            int damageBonusBones = 0;
 
             float castlePct = CastleController.Instance != null ? CastleController.Instance.HealthRatio * 100f : 0f;
 
@@ -2192,14 +2204,21 @@ namespace BreakMyBones
         private void OnPickupCollected(ResourcePickup pickup)
         {
             if (!_activePickups.Remove(pickup)) return;
-            BankPickupImmediate(pickup);
+            if (!pickup.WasExpired)
+                BankPickupImmediate(pickup);
             _pickupPool.Release(pickup);
         }
 
         private void BankPickupImmediate(ResourcePickup pickup)
         {
             if (sandboxMode) return;
-            if (pickup.Kind == CurrencyKind.Bone)
+            if (pickup.Kind == CurrencyKind.Energy)
+            {
+                CurrentEnergy = Mathf.Min(MaxEnergy, CurrentEnergy + pickup.Amount);
+                EnergyChanged?.Invoke();
+                ProceduralSfx.Instance?.PlayBonePickup();
+            }
+            else if (pickup.Kind == CurrencyKind.Bone)
             {
                 _roundBonesCollected += pickup.Amount;
                 UpgradeTreeManager.Instance?.AddCurrencies(pickup.Amount, 0);

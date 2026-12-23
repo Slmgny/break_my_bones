@@ -1847,10 +1847,21 @@ namespace BreakMyBones
 
             if (Team == TeamId.Defender && Archetype != null)
             {
-                int bones = UnityEngine.Random.Range(Archetype.boneDropMin, Archetype.boneDropMax + 1);
-                if (UpgradeTreeManager.Instance != null)
-                    bones = Mathf.RoundToInt(bones * UpgradeTreeManager.Instance.BoneDropMultiplier);
-                GameRunManager.Instance?.SpawnCurrencyDrops(Position, Mathf.Max(1, bones), Archetype.bonusSoulOrbs);
+                int bones = 1;
+                if (UpgradeTreeManager.Instance != null &&
+                    UpgradeTreeManager.Instance.BonusBoneDropChance > 0f &&
+                    UnityEngine.Random.value < UpgradeTreeManager.Instance.BonusBoneDropChance)
+                {
+                    bones += 1;
+                }
+                var run = GameRunManager.Instance;
+                if (run != null)
+                {
+                    if (!run.sandboxMode)
+                        UpgradeTreeManager.Instance?.RecordEnemyKill(Archetype.unitId);
+                    run.SpawnCurrencyDrops(Position, bones, 0);
+                    run.SpawnEnergyDrop(Position, run.energyPerDefenderKill);
+                }
             }
 
             var dClip = Archetype != null ? Archetype.deathClip : null;

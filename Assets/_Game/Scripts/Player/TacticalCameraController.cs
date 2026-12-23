@@ -59,10 +59,12 @@ namespace BreakMyBones
 
         public void ConfigureBounds(Rect bounds, float fullViewOrthoSize)
         {
-            // Add generous pan margin around the painted arena so players can inspect borders comfortably
-            worldBounds = new Rect(bounds.x - 10f, bounds.y - 10f, bounds.width + 20f, bounds.height + 20f);
-            overviewOrthoSize = Mathf.Max(22f, fullViewOrthoSize);
-            maxOrthoSize = Mathf.Max(60f, overviewOrthoSize * 1.85f);
+            // Keep camera bounds strictly inside painted tiles so max zoom-out never reveals empty void
+            worldBounds = bounds;
+            float aspect = _cam != null ? Mathf.Max(0.5f, _cam.aspect) : (16f / 9f);
+            float maxFitOrtho = Mathf.Min(bounds.height * 0.5f, (bounds.width * 0.5f) / aspect) - 0.5f;
+            maxOrthoSize = Mathf.Max(minOrthoSize + 2f, maxFitOrtho);
+            overviewOrthoSize = Mathf.Clamp(fullViewOrthoSize, minOrthoSize + 2f, maxOrthoSize);
             defaultGameplayOrthoSize = Mathf.Clamp(overviewOrthoSize * 0.42f, 11.5f, Mathf.Min(20f, maxOrthoSize));
             zoomStep = Mathf.Max(2.2f, maxOrthoSize * 0.06f);
             keyboardPanSpeed = Mathf.Max(18f, maxOrthoSize * 0.55f);
@@ -138,6 +140,11 @@ namespace BreakMyBones
                 zoomSmoothTime,
                 Mathf.Infinity,
                 Time.unscaledDeltaTime);
+
+            float liveMaxFit = Mathf.Min(worldBounds.height * 0.5f, (worldBounds.width * 0.5f) / Mathf.Max(0.5f, _cam.aspect)) - 0.25f;
+            float effectiveMaxOrtho = Mathf.Max(minOrthoSize + 1f, Mathf.Min(maxOrthoSize, liveMaxFit));
+            _targetOrthoSize = Mathf.Clamp(_targetOrthoSize, minOrthoSize, effectiveMaxOrtho);
+            _cam.orthographicSize = Mathf.Clamp(_cam.orthographicSize, minOrthoSize, effectiveMaxOrtho);
 
             ClampRigPosition();
 

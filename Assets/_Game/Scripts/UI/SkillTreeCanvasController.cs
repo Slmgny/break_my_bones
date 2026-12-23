@@ -36,7 +36,7 @@ namespace BreakMyBones
         private const float MinZoom = 0.45f;
         private const float MaxZoom = 1.65f;
         private const float PanLimitX = 1150f;
-        private const float PanLimitY = 820f;
+        private const float PanLimitY = 1280f;
 
         private class NodeWidget
         {
@@ -73,7 +73,7 @@ namespace BreakMyBones
             _contentRoot.anchorMin = _contentRoot.anchorMax = new Vector2(0.5f, 0.5f);
             _contentRoot.pivot = new Vector2(0.5f, 0.5f);
             _contentRoot.anchoredPosition = Vector2.zero;
-            _contentRoot.sizeDelta = new Vector2(2400f, 1700f);
+            _contentRoot.sizeDelta = new Vector2(2400f, 2400f);
 
             _edgesLayer = new GameObject("EdgesLayer", typeof(RectTransform)).GetComponent<RectTransform>();
             _edgesLayer.SetParent(_contentRoot, false);

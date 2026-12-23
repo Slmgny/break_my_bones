@@ -21,3 +21,5 @@ MonoBehaviour:
   m5x7Font: {fileID: 12800000, guid: 1635550a961f2904ca29c3dae0c0de39, type: 3}
   settingsCogIcon: {fileID: 2800000, guid: 5a5fcc5822bf67d4b80405239bdc7a18, type: 3}
   exitDoorwayIcon: {fileID: 2800000, guid: f9ffa5be09bc4cc49a72db4064359a54, type: 3}
+  menuMusic: {fileID: 8300000, guid: acd2404c98cb77649a42793e91aa5031, type: 3}
+  battleMusic: {fileID: 8300000, guid: 7faa778aa1dac03479ba35994ae6d15b, type: 3}

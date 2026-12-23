@@ -11,7 +11,13 @@ namespace BreakMyBones
         public static ProceduralSfx Instance { get; private set; }
 
         [Range(0f, 1f)] public float musicGain = 0.45f;
-        [Range(0f, 1f)] public float sfxGain = 0.75f;
+        [Range(0f, 1f)] public float sfxGain = 0.50f;
+
+        private const float MaxSfxLinearVolume = 0.35f;
+        private const float MaxAmbientLinearVolume = 0.12f;
+
+        private float EffectiveSfxGain => (sfxGain * sfxGain) * MaxSfxLinearVolume;
+        private float EffectiveAmbientGain => (musicGain * musicGain) * MaxAmbientLinearVolume;
 
         private AudioSource _sfxSource;
         private AudioSource _ambientSource;
@@ -38,6 +44,9 @@ namespace BreakMyBones
         private float _lastHealSfxTime;
         private float _lastBoneSfxTime;
 
+        private const string MusicVolPrefKey = "bmb_music_vol";
+        private const string SfxVolPrefKey = "bmb_sfx_vol";
+
         private void Awake()
         {
             if (Instance != null && Instance != this)
@@ -46,6 +55,9 @@ namespace BreakMyBones
                 return;
             }
             Instance = this;
+
+            musicGain = Mathf.Clamp01(PlayerPrefs.GetFloat(MusicVolPrefKey, musicGain));
+            sfxGain = Mathf.Clamp01(PlayerPrefs.GetFloat(SfxVolPrefKey, sfxGain));
 
             _sfxSource = gameObject.AddComponent<AudioSource>();
             _sfxSource.playOnAwake = false;
@@ -58,21 +70,28 @@ namespace BreakMyBones
 
             BuildClips();
 
+            if (MusicManager.Instance == null)
+                gameObject.AddComponent<MusicManager>();
+
             _ambientSource.clip = _ambientClip;
-            _ambientSource.volume = musicGain * 0.22f;
-            _ambientSource.Play();
+            _ambientSource.volume = EffectiveAmbientGain;
+            if (MusicManager.Instance == null || !MusicManager.Instance.HasMusicClips)
+                _ambientSource.Play();
         }
 
         public void SetMusicGain(float value)
         {
             musicGain = Mathf.Clamp01(value);
-            if (_ambientSource != null)
-                _ambientSource.volume = musicGain * 0.22f;
+            PlayerPrefs.SetFloat(MusicVolPrefKey, musicGain);
+            MusicManager.Instance?.SetMusicVolume(musicGain);
+            if (_ambientSource != null && _ambientSource.isPlaying)
+                _ambientSource.volume = EffectiveAmbientGain;
         }
 
         public void SetSfxGain(float value)
         {
             sfxGain = Mathf.Clamp01(value);
+            PlayerPrefs.SetFloat(SfxVolPrefKey, sfxGain);
         }
 
         public void PlaySummon()
@@ -119,27 +138,35 @@ namespace BreakMyBones
 
         public void PlaySoulMilestone()
         {
-            if (_sfxSource == null || _soulMilestoneClip == null) return;
-            _sfxSource.PlayOneShot(_soulMilestoneClip, sfxGain * 0.85f);
+            if (_sfxSource == null || _soulMilestoneClip == null || sfxGain <= 0.001f) return;
+            _sfxSource.PlayOneShot(_soulMilestoneClip, EffectiveSfxGain * 0.85f);
         }
 
         public void PlayWarHorn()
         {
             if (_sfxSource == null || _warHornClip == null || sfxGain <= 0.001f) return;
             _sfxSource.pitch = Random.Range(0.95f, 1.05f);
-            _sfxSource.PlayOneShot(_warHornClip, sfxGain * 0.62f);
+            _sfxSource.PlayOneShot(_warHornClip, EffectiveSfxGain * 0.62f);
         }
 
         public void PlayUiClick() => PlayOneShotVaried(_uiClickClip, 0.45f, 0.96f, 1.04f);
         public void PlayUpgrade() => PlayOneShotVaried(_upgradeClip, 0.65f, 0.97f, 1.05f);
-        public void PlayVictory() => _sfxSource?.PlayOneShot(_victoryClip, sfxGain * 0.9f);
-        public void PlayDefeat() => _sfxSource?.PlayOneShot(_defeatClip, sfxGain * 0.75f);
+        public void PlayVictory()
+        {
+            if (_sfxSource == null || _victoryClip == null || sfxGain <= 0.001f) return;
+            _sfxSource.PlayOneShot(_victoryClip, EffectiveSfxGain * 0.9f);
+        }
+        public void PlayDefeat()
+        {
+            if (_sfxSource == null || _defeatClip == null || sfxGain <= 0.001f) return;
+            _sfxSource.PlayOneShot(_defeatClip, EffectiveSfxGain * 0.75f);
+        }
 
         private void PlayOneShotVaried(AudioClip clip, float baseVol, float minPitch, float maxPitch)
         {
             if (_sfxSource == null || clip == null || sfxGain <= 0.001f) return;
             _sfxSource.pitch = Random.Range(minPitch, maxPitch);
-            _sfxSource.PlayOneShot(clip, baseVol * sfxGain);
+            _sfxSource.PlayOneShot(clip, baseVol * EffectiveSfxGain);
         }
 
         private void BuildClips()

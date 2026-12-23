@@ -22,6 +22,9 @@ namespace BreakMyBones
         public float gridX;
         public float gridY;
         public int requiredClearedTier;
+        public string requiredKillUnitIds;
+        public int requiredKillCount;
+        public string requiredKillDisplayName;
         public string costCurrencyName;
         public CurrencyKind costCurrency;
         public int baseCost;
@@ -47,7 +50,9 @@ namespace BreakMyBones
         public int currentRound = 1;
         public int victories = 0;
         public int bestTierReached = 0;
+        public int highestStarTierClaimed = 0;
         public List<NodeLevelEntry> nodeLevels = new List<NodeLevelEntry>();
+        public List<EnemyKillEntry> enemyKills = new List<EnemyKillEntry>();
     }
 
     [Serializable]
@@ -55,6 +60,13 @@ namespace BreakMyBones
     {
         public string id;
         public int level;
+    }
+
+    [Serializable]
+    public class EnemyKillEntry
+    {
+        public string unitId;
+        public int count;
     }
 
     /// <summary>
@@ -70,6 +82,7 @@ namespace BreakMyBones
         private readonly List<SkillNodeDefinition> _nodes = new List<SkillNodeDefinition>();
         private readonly Dictionary<string, SkillNodeDefinition> _nodeMap = new Dictionary<string, SkillNodeDefinition>();
         private readonly Dictionary<string, int> _levels = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> _enemyKills = new Dictionary<string, int>();
         private PlayerSaveData _save = new PlayerSaveData();
 
         public event Action CurrencyOrTreeChanged;
@@ -79,6 +92,7 @@ namespace BreakMyBones
         public int CurrentRound => _save.currentRound;
         public int Victories => _save.victories;
         public int BestTierReached => _save.bestTierReached;
+        public int HighestStarTierClaimed => _save.highestStarTierClaimed;
 
         public IReadOnlyList<SkillNodeDefinition> Nodes
         {
@@ -92,12 +106,13 @@ namespace BreakMyBones
         private string SaveFilePath => Path.Combine(Application.persistentDataPath, "break_my_bones_save.json");
 
         // Energy, Economy & Utility (only non-unit-specific progression kept)
-        public float MaxEnergy => 80f + GetLevel("necromancy_core") * 25f + GetLevel("soul_well") * 35f;
+        public float MaxEnergy => 150f + GetLevel("necromancy_core") * 25f + GetLevel("soul_well") * 35f;
         public float SkeletonEnergyCost => GetCardEnergyCost(0);
         public float SummonRateMultiplier => 1f + GetLevel("rapid_ritual") * 0.22f;
         public float SkeletonMoveSpeedMult => 1f;
-        public float BoneDropMultiplier => 1f + GetLevel("bone_harvest") * 0.25f;
-        public float DamageToBoneBonusMult => 1f + GetLevel("bone_harvest") * 0.20f;
+        public float BoneDropMultiplier => 1f;
+        public float DamageToBoneBonusMult => 1f;
+        public float BonusBoneDropChance => Mathf.Clamp01(GetLevel("bone_harvest") * 0.15f);
 
         // Global Special Utilities
         public float TwinSummonChance => GetLevel("twin_summon") switch { 1 => 0.20f, 2 => 0.35f, >= 3 => 0.50f, _ => 0f };
@@ -112,13 +127,7 @@ namespace BreakMyBones
         // Unit-Specific Special Abilities
         public int ArcherRicochetTargets => GetLevel("archer_ricochet") >= 1 ? 1 : 0;
         public float ArmoredCardDamageReduction => 0.25f;
-        public float ArmoredArrowDeflectChance => GetLevel("armored_deflect") switch
-        {
-            1 => 0.50f,
-            2 => 0.75f,
-            >= 3 => 1.00f,
-            _ => 0f
-        };
+        public float ArmoredArrowDeflectChance => GetLevel("armored_deflect") >= 1 ? 0.50f : 0f;
         public float ArmoredSpellDamageMult => GetLevel("armored_spell_ward") >= 1 ? 0.50f : 1.0f;
 
         public float GreatswordCleaveReachBonus => GetLevel("greatsword_wide_cleave") * 0.45f;
@@ -133,38 +142,46 @@ namespace BreakMyBones
         public float LichSummonCooldownMult => Mathf.Max(0.45f, 1f - GetLevel("lich_summon_speed") * 0.10f);
         public int LichBonusMinions => GetLevel("lich_extra_minion") >= 1 ? 1 : 0;
 
+        // End-of-branch Global Mastery Capstones (applied to all skeleton classes)
+        public float GlobalHealthBonus => GetLevel("global_armored_health") * 0.06f;
+        public float GlobalDamageBonus => GetLevel("global_base_damage") * 0.05f + GetLevel("global_greatsword_damage") * 0.06f;
+        public float GlobalAttackSpeedBonus => GetLevel("global_archer_attack_speed") * 0.05f;
+
         public float GetUnitHealthMult(string unitId)
         {
-            return unitId switch
+            float unitBonus = unitId switch
             {
-                "skeleton_base" => 1f + GetLevel("base_health") * 0.10f,
-                "skeleton_armored" => 1f + GetLevel("armored_health") * 0.12f,
-                "skeleton_greatsword" => 1f + GetLevel("greatsword_health") * 0.10f,
-                _ => 1f
+                "skeleton_base" => GetLevel("base_health") * 0.10f,
+                "skeleton_armored" => GetLevel("armored_health") * 0.12f,
+                "skeleton_greatsword" => GetLevel("greatsword_health") * 0.10f,
+                _ => 0f
             };
+            return 1f + unitBonus + GlobalHealthBonus;
         }
 
         public float GetUnitDamageMult(string unitId)
         {
-            return unitId switch
+            float unitBonus = unitId switch
             {
-                "skeleton_base" => 1f + GetLevel("base_damage") * 0.08f,
-                "skeleton_archer" => 1f + GetLevel("archer_damage") * 0.10f,
-                "skeleton_armored" => 1f + GetLevel("armored_damage") * 0.10f,
-                "skeleton_greatsword" => 1f + GetLevel("greatsword_damage") * 0.10f,
-                "skeleton_necromancer" => 1f + GetLevel("lich_damage") * 0.12f,
-                _ => 1f
+                "skeleton_base" => GetLevel("base_damage") * 0.08f,
+                "skeleton_archer" => GetLevel("archer_damage") * 0.10f,
+                "skeleton_armored" => GetLevel("armored_damage") * 0.10f,
+                "skeleton_greatsword" => GetLevel("greatsword_damage") * 0.10f,
+                "skeleton_necromancer" => GetLevel("lich_damage") * 0.12f,
+                _ => 0f
             };
+            return 1f + unitBonus + GlobalDamageBonus;
         }
 
         public float GetUnitAttackSpeedMult(string unitId)
         {
-            return unitId switch
+            float unitBonus = unitId switch
             {
-                "skeleton_base" => 1f + GetLevel("base_attack_speed") * 0.06f,
-                "skeleton_archer" => 1f + GetLevel("archer_attack_speed") * 0.08f,
-                _ => 1f
+                "skeleton_base" => GetLevel("base_attack_speed") * 0.06f,
+                "skeleton_archer" => GetLevel("archer_attack_speed") * 0.08f,
+                _ => 0f
             };
+            return 1f + unitBonus + GlobalAttackSpeedBonus;
         }
 
         public float GetCardEnergyCost(int cardIndex)
@@ -207,10 +224,38 @@ namespace BreakMyBones
             return _save.bestTierReached > node.requiredClearedTier;
         }
 
+        public int GetEnemyKillCount(string csvUnitIds)
+        {
+            if (string.IsNullOrEmpty(csvUnitIds)) return 0;
+            int total = 0;
+            string[] parts = csvUnitIds.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string key = parts[i].Trim();
+                if (!string.IsNullOrEmpty(key) && _enemyKills.TryGetValue(key, out int cnt))
+                    total += cnt;
+            }
+            return total;
+        }
+
+        public bool IsKillRequirementMet(SkillNodeDefinition node)
+        {
+            if (node == null || node.requiredKillCount <= 0 || string.IsNullOrEmpty(node.requiredKillUnitIds))
+                return true;
+            return GetEnemyKillCount(node.requiredKillUnitIds) >= node.requiredKillCount;
+        }
+
+        public void RecordEnemyKill(string unitId)
+        {
+            if (string.IsNullOrEmpty(unitId)) return;
+            _enemyKills.TryGetValue(unitId, out int prev);
+            _enemyKills[unitId] = prev + 1;
+        }
+
         public bool IsNodeUnlocked(SkillNodeDefinition node)
         {
             if (node == null) return false;
-            if (!IsTierRequirementMet(node)) return false;
+            if (!IsTierRequirementMet(node) || !IsKillRequirementMet(node)) return false;
             if (string.IsNullOrEmpty(node.parentId)) return true;
             return GetLevel(node.parentId) >= 1;
         }
@@ -218,8 +263,8 @@ namespace BreakMyBones
         /// <summary>
         /// Fog-of-war visibility for radial expansion:
         /// - Root & purchased nodes are Visible.
-        /// - Direct children of purchased nodes (when tier requirement is met) are Visible.
-        /// - Direct children of Visible Lv 0 nodes (or tier-gated nodes off a Visible parent) show as '?'.
+        /// - Direct children of purchased nodes (when tier & kill requirements are met) are Visible.
+        /// - Direct children of Visible Lv 0 nodes (or gated nodes off a Visible parent) show as '?'.
         /// - Anything further away stays Hidden.
         /// </summary>
         public SkillNodeVisibility GetNodeVisibility(SkillNodeDefinition node)
@@ -234,7 +279,7 @@ namespace BreakMyBones
             var parentVis = GetNodeVisibility(parent);
             if (parentVis == SkillNodeVisibility.Hidden) return SkillNodeVisibility.Hidden;
 
-            if (!IsTierRequirementMet(node))
+            if (!IsTierRequirementMet(node) || !IsKillRequirementMet(node))
                 return parentVis == SkillNodeVisibility.Visible ? SkillNodeVisibility.Mystery : SkillNodeVisibility.Hidden;
 
             if (GetLevel(parent.id) >= 1)
@@ -303,10 +348,57 @@ namespace BreakMyBones
             return true;
         }
 
+        public bool TryClaimTierClearStar(int clearedTierNumber)
+        {
+            if (clearedTierNumber <= _save.highestStarTierClaimed) return false;
+            _save.highestStarTierClaimed = clearedTierNumber;
+            SaveProgress();
+            return true;
+        }
+
+        public bool HasAnyPurchasedNodes()
+        {
+            foreach (var kv in _levels)
+            {
+                if (kv.Value > 0) return true;
+            }
+            return false;
+        }
+
+        public void RefundAllTreeNodes()
+        {
+            int refundBones = 0;
+            int refundStars = 0;
+            foreach (var kv in _levels)
+            {
+                if (kv.Value <= 0 || !_nodeMap.TryGetValue(kv.Key, out var node)) continue;
+                int clampedLv = Mathf.Clamp(kv.Value, 0, node.maxLevel);
+                for (int i = 0; i < clampedLv; i++)
+                {
+                    int stepCost = Mathf.Max(1, Mathf.RoundToInt(node.baseCost * Mathf.Pow(node.costGrowth, i)));
+                    if (node.costCurrency == CurrencyKind.Bone)
+                        refundBones += stepCost;
+                    else
+                        refundStars += stepCost;
+                }
+            }
+
+            if (refundBones == 0 && refundStars == 0 && !HasAnyPurchasedNodes())
+                return;
+
+            _save.bones += refundBones;
+            _save.soulOrbs += refundStars;
+            _levels.Clear();
+            SaveProgress();
+            ProceduralSfx.Instance?.PlayUpgrade();
+            CurrencyOrTreeChanged?.Invoke();
+        }
+
         public void ResetAllProgress()
         {
             _levels.Clear();
-            _save = new PlayerSaveData { bones = 0, soulOrbs = 0, currentRound = 1, victories = 0, bestTierReached = 0 };
+            _enemyKills.Clear();
+            _save = new PlayerSaveData { bones = 0, soulOrbs = 0, currentRound = 1, victories = 0, bestTierReached = 0, highestStarTierClaimed = 0 };
             if (File.Exists(SaveFilePath))
                 File.Delete(SaveFilePath);
             CurrencyOrTreeChanged?.Invoke();
@@ -319,6 +411,15 @@ namespace BreakMyBones
             {
                 if (kv.Value > 0 && _nodeMap.ContainsKey(kv.Key))
                     _save.nodeLevels.Add(new NodeLevelEntry { id = kv.Key, level = kv.Value });
+            }
+
+            if (_save.enemyKills == null)
+                _save.enemyKills = new List<EnemyKillEntry>();
+            _save.enemyKills.Clear();
+            foreach (var kv in _enemyKills)
+            {
+                if (kv.Value > 0 && !string.IsNullOrEmpty(kv.Key))
+                    _save.enemyKills.Add(new EnemyKillEntry { unitId = kv.Key, count = kv.Value });
             }
 
             try
@@ -334,6 +435,7 @@ namespace BreakMyBones
         public void LoadProgress()
         {
             _levels.Clear();
+            _enemyKills.Clear();
             if (File.Exists(SaveFilePath))
             {
                 try
@@ -343,10 +445,21 @@ namespace BreakMyBones
                     if (loaded != null)
                     {
                         _save = loaded;
-                        foreach (var entry in _save.nodeLevels)
+                        if (_save.nodeLevels != null)
                         {
-                            if (_nodeMap.TryGetValue(entry.id, out var def))
-                                _levels[entry.id] = Mathf.Clamp(entry.level, 0, def.maxLevel);
+                            foreach (var entry in _save.nodeLevels)
+                            {
+                                if (_nodeMap.TryGetValue(entry.id, out var def))
+                                    _levels[entry.id] = Mathf.Clamp(entry.level, 0, def.maxLevel);
+                            }
+                        }
+                        if (_save.enemyKills != null)
+                        {
+                            foreach (var k in _save.enemyKills)
+                            {
+                                if (!string.IsNullOrEmpty(k.unitId) && k.count > 0)
+                                    _enemyKills[k.unitId] = k.count;
+                            }
                         }
                     }
                 }
@@ -367,8 +480,8 @@ namespace BreakMyBones
             return node.id switch
             {
                 "necromancy_core" => maxed
-                    ? $"Starting Energy: {80 + lv * 25}"
-                    : $"Starting Energy: {80 + lv * 25} -> {80 + (lv + 1) * 25}",
+                    ? $"Starting Energy: {150 + lv * 25}"
+                    : $"Starting Energy: {150 + lv * 25} -> {150 + (lv + 1) * 25}",
                 "bone_efficiency" => maxed
                     ? $"Base Cost: {Mathf.Max(4, 10 - lv)} Energy (all cards discounted)"
                     : $"Base Cost: {Mathf.Max(4, 10 - lv)} -> {Mathf.Max(4, 10 - (lv + 1))} Energy (discounts all cards)",
@@ -376,8 +489,8 @@ namespace BreakMyBones
                     ? $"Bonus Soul Pool: +{lv * 35} Energy"
                     : $"Bonus Soul Pool: +{lv * 35} -> +{(lv + 1) * 35} Energy",
                 "bone_harvest" => maxed
-                    ? $"Bone Yield: +{lv * 25}%  •  End Bonus: +{lv * 20}%"
-                    : $"Bone Yield: +{lv * 25}% -> +{(lv + 1) * 25}%",
+                    ? $"Bonus +1 Bone Chance: {lv * 15}% (MAX)"
+                    : $"Bonus +1 Bone Chance: {lv * 15}% -> {(lv + 1) * 15}%",
                 "rapid_ritual" => maxed
                     ? $"Summon Speed: +{lv * 22}%"
                     : $"Summon Speed: +{lv * 22}% -> +{(lv + 1) * 22}%",
@@ -398,13 +511,7 @@ namespace BreakMyBones
                 "armored_legion" => lv == 0 ? "Unlock Card [3] Armored Skeleton (25% Armor)" : "Card [3] Unlocked (MAX)",
                 "armored_health" => maxed ? $"Armored HP: +{lv * 12}%" : $"Armored HP: +{lv * 12}% -> +{(lv + 1) * 12}%",
                 "armored_damage" => maxed ? $"Armored DMG: +{lv * 10}%" : $"Armored DMG: +{lv * 10}% -> +{(lv + 1) * 10}%",
-                "armored_deflect" => lv switch
-                {
-                    0 => "Arrow Deflect Chance: 0% -> 50%",
-                    1 => "Arrow Deflect Chance: 50% -> 75%",
-                    2 => "Arrow Deflect Chance: 75% -> 100%",
-                    _ => "Arrow Deflect Chance: 100% (MAX)"
-                },
+                "armored_deflect" => lv == 0 ? "Arrow Deflect Chance: 0% -> 50%" : "Arrow Deflect Chance: 50% (MAX)",
                 "armored_spell_ward" => lv == 0 ? "Magic Damage Taken: 100% -> 50%" : "Magic Damage Taken: 50% (MAX)",
 
                 // Skeleton Archer
@@ -417,18 +524,29 @@ namespace BreakMyBones
                 "greatsword_champion" => lv == 0 ? "Unlock Card [4] Greatsword Skeleton (AoE Cleave)" : "Card [4] Unlocked (MAX)",
                 "greatsword_damage" => maxed ? $"Greatsword DMG: +{lv * 10}%" : $"Greatsword DMG: +{lv * 10}% -> +{(lv + 1) * 10}%",
                 "greatsword_health" => maxed ? $"Greatsword HP: +{lv * 10}%" : $"Greatsword HP: +{lv * 10}% -> +{(lv + 1) * 10}%",
-                "greatsword_wide_cleave" => lv switch
-                {
-                    0 => "Cleave Size: +0.45 reach, wider arc, +1 max target",
-                    1 => "Cleave Size: +0.90 reach, near-360° arc, +2 max targets",
-                    _ => "Cleave Size: +0.90 reach, +2 targets (MAX)"
-                },
+                "greatsword_wide_cleave" => lv == 0
+                    ? "Cleave Size: +0.45 reach, wider arc, +1 max target"
+                    : "Cleave Size: +0.45 reach, wider arc, +1 target (MAX)",
 
                 // Dark Lich (Necromancer)
                 "skeleton_necromancer" => lv == 0 ? "Unlock Card [5] Dark Lich (Requires Tier 5 Cleared)" : "Card [5] Unlocked (MAX)",
                 "lich_damage" => maxed ? $"Lich Attack DMG: +{lv * 12}%" : $"Lich Attack DMG: +{lv * 12}% -> +{(lv + 1) * 12}%",
                 "lich_summon_speed" => maxed ? $"Lich Summon Cooldown: -{lv * 10}%" : $"Lich Summon Cooldown: -{lv * 10}% -> -{(lv + 1) * 10}%",
                 "lich_extra_minion" => lv == 0 ? "Raises +1 extra skeleton per cast" : "Extra Raised Skeleton: +1 (MAX)",
+
+                // End-of-branch Global Mastery Capstones
+                "global_base_damage" => maxed
+                    ? $"ALL Skeletons DMG: +{lv * 5}% (MAX)"
+                    : $"ALL Skeletons DMG: +{lv * 5}% -> +{(lv + 1) * 5}%",
+                "global_archer_attack_speed" => maxed
+                    ? $"ALL Skeletons ATK SPD: +{lv * 5}% (MAX)"
+                    : $"ALL Skeletons ATK SPD: +{lv * 5}% -> +{(lv + 1) * 5}%",
+                "global_armored_health" => maxed
+                    ? $"ALL Skeletons HP: +{lv * 6}% (MAX)"
+                    : $"ALL Skeletons HP: +{lv * 6}% -> +{(lv + 1) * 6}%",
+                "global_greatsword_damage" => maxed
+                    ? $"ALL Skeletons DMG: +{lv * 6}% (MAX)"
+                    : $"ALL Skeletons DMG: +{lv * 6}% -> +{(lv + 1) * 6}%",
                 _ => ""
             };
         }
@@ -449,7 +567,8 @@ namespace BreakMyBones
                         foreach (var def in payload.nodes)
                         {
                             if (def == null || string.IsNullOrEmpty(def.id)) continue;
-                            def.costCurrency = string.Equals(def.costCurrencyName, "SoulOrb", StringComparison.OrdinalIgnoreCase)
+                            def.costCurrency = (string.Equals(def.costCurrencyName, "Star", StringComparison.OrdinalIgnoreCase)
+                                             || string.Equals(def.costCurrencyName, "SoulOrb", StringComparison.OrdinalIgnoreCase))
                                 ? CurrencyKind.SoulOrb
                                 : CurrencyKind.Bone;
                             def.treeUiPosition = new Vector2(def.gridX * GridCellSpacing, def.gridY * GridCellSpacing);
@@ -477,7 +596,7 @@ namespace BreakMyBones
                     gridY = 0,
                     costCurrency = CurrencyKind.Bone,
                     baseCost = 10,
-                    costGrowth = 1.45f,
+                    costGrowth = 1.50f,
                     maxLevel = 8,
                     isKeystone = true,
                     badgeKind = "Energy",

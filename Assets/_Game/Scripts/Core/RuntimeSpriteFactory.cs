@@ -14,6 +14,7 @@ namespace BreakMyBones
         private static Sprite _shadowEllipse;
         private static Sprite _boneSprite;
         private static Sprite _soulOrbSprite;
+        private static Sprite _energyOrbSprite;
         private static Sprite _circleParticle;
         private static Sprite _alertExclamation;
 
@@ -61,6 +62,7 @@ namespace BreakMyBones
             _shadowEllipse = null;
             _boneSprite = null;
             _soulOrbSprite = null;
+            _energyOrbSprite = null;
             _circleParticle = null;
             _alertExclamation = null;
             _darkAgesLoaded = false;
@@ -262,10 +264,16 @@ namespace BreakMyBones
             }
         }
 
+        public static Sprite StarSprite => SoulOrbSprite;
+
         public static Sprite SoulOrbSprite
         {
             get
             {
+                EnsureDarkAgesSprites();
+                if (_badges.TryGetValue("SpecialStar", out var star) && star != null)
+                    return star;
+
                 if (_soulOrbSprite == null)
                 {
                     string[] rows =
@@ -304,6 +312,52 @@ namespace BreakMyBones
                     _soulOrbSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 16f);
                 }
                 return _soulOrbSprite;
+            }
+        }
+
+        public static Sprite EnergyOrbSprite
+        {
+            get
+            {
+                if (_energyOrbSprite == null)
+                {
+                    string[] rows =
+                    {
+                        "....OOOO....",
+                        "..OOXXXXOO..",
+                        ".OXXHHHHXXO.",
+                        ".OXHHHHHHXO.",
+                        "OXXHHWWWHXXO",
+                        "OXXHWWWWXXXO",
+                        "OXXHHWWXXXXO",
+                        "OXXXXHHXXXXO",
+                        ".OXXXXXXXXO.",
+                        ".OXXXXXXXXO.",
+                        "..OOXXXXOO..",
+                        "....OOOO...."
+                    };
+                    int h = rows.Length;
+                    int w = rows[0].Length;
+                    var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+                    Color brightCyan = new Color(0.62f, 1f, 0.88f, 1f);
+                    for (int y = 0; y < h; y++)
+                    {
+                        string row = rows[h - 1 - y];
+                        for (int x = 0; x < w; x++)
+                        {
+                            char c = row[x];
+                            Color col = Color.clear;
+                            if (c == 'O') col = GamePalette.NecroCyanDim;
+                            else if (c == 'X') col = GamePalette.NecroCyan;
+                            else if (c == 'H') col = brightCyan;
+                            else if (c == 'W') col = Color.white;
+                            tex.SetPixel(x, y, col);
+                        }
+                    }
+                    tex.Apply();
+                    _energyOrbSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 16f);
+                }
+                return _energyOrbSprite;
             }
         }
 

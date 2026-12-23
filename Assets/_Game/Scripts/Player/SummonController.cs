@@ -84,6 +84,7 @@ namespace BreakMyBones
                 if (immediateFeedbackOnFail)
                 {
                     VfxPoolManager.Instance?.SpawnFloatingText(worldPos, "Summon on Outer Ring!", GamePalette.BloodCrimson, 0.85f);
+                    grid.FlashSummonBoundaryRing();
                 }
                 return;
             }
